@@ -1,6 +1,6 @@
-# Hardware AI — EasyEDA Pro 硬件自动化审查与详细设计报告 Skill 套件
+# EasyEDA Pro Hardware Reviewer (`easyeda-pro-hw-review`)
 
-一套面向 **嘉立创 EDA 专业版（EasyEDA Pro）** 的确定性硬件自动化审查与企业级硬件详细设计报告生成 Skill 套件，主力适配 **2~4 层工控/采集板（L2）**，同时支持 **原型验证板（L1）** 与 **6 层高速数字/混合信号板（L3）**。
+一套面向 **嘉立创 EDA 专业版（EasyEDA Pro）** 的确定性硬件自动化审查与企业级硬件详细设计报告生成 Skill 套件（兼容 **OpenAI Codex** 与 **Antigravity**），主力适配 **2~4 层工控/采集板（L2）**，同时支持 **原型验证板（L1）** 与 **6 层高速数字/混合信号板（L3）**。
 
 ## 核心设计红线
 
@@ -30,7 +30,7 @@
 │       ├── agents/openai.yaml            # Codex UI 技能元数据
 │       └── scripts/
 │           ├── render_epro2_views.py     # 无损提取 .epro2 内置高清原理图与 PCB 视图（保留原色/黑白可选）
-│           ├── sim_hw.py                 # PDN 频域阻抗 / SI / 热网络解析仿真与 300-DPI 绘图
+│           ├── sim_hw.py                 # 2D 板级热扩散热力图 + PDN 频段/反谐振峰 + SI 合规模板解析仿真
 │           └── export_pdf.py             # A4 打印版 PDF 导出（含第 1 页可点击目录页 + 侧边栏多级书签）
 ├── requirements.txt                      # 可选绘图/PDF 依赖说明
 ├── .gitignore
@@ -96,7 +96,7 @@ python .agents/skills/easyeda-hw-review/scripts/calc_hw.py opto --vin 24V --vf 1
 python .agents/skills/hw-design-report/scripts/render_epro2_views.py \
   --epro2 path/to/project.epro2 --out-dir report_assets
 
-# 2. 运行 PDN / SI / 热网络解析仿真并生成 300-DPI 黑白工程曲线
+# 2. 运行 2D 热力图 + PDN（含合规区/反谐振峰标注）+ SI（含规范模板）解析仿真（加 --monochrome 可输出纯黑白版）
 python .agents/skills/hw-design-report/scripts/sim_hw.py \
   --context circuit_context.json --out-dir report_assets
 
@@ -113,7 +113,7 @@ python .agents/skills/hw-design-report/scripts/export_pdf.py \
 
 ### 安装到当前工作区（推荐）
 ```text
-请帮我安装来自 GitHub 仓库 https://github.com/youoshin0614/hardware_ai 的 EasyEDA Pro 硬件审查与详细设计报告 Skill 套件到当前工作区：
+请帮我安装来自 GitHub 仓库 https://github.com/youoshin0614/easyeda-pro-hw-review 的 EasyEDA Pro 硬件审查与详细设计报告 Skill 套件到当前工作区：
 1. 克隆或下载该仓库，将 `AGENTS.md` 与 `.agents/skills/`（包含 `easyeda-hw-review` 和 `hw-design-report` 两个技能）复制到当前工作区根目录；
 2. 如需生成 PDN/SI/热仿真图与 PDF 报告，请使用当前环境的 Python 安装 `requirements.txt` 中的可选依赖（numpy、matplotlib、Pillow、pymupdf）；
 3. 运行 `python .agents/skills/easyeda-hw-review/scripts/calc_hw.py --help` 验证安装成功，并告诉我可以直接开始审查 `.epro2` 工程。
@@ -121,7 +121,7 @@ python .agents/skills/hw-design-report/scripts/export_pdf.py \
 
 ### 安装为全局 Skill（Codex / Antigravity 跨项目通用）
 ```text
-请从 https://github.com/youoshin0614/hardware_ai 下载最新代码，将 `.agents/skills/easyeda-hw-review` 与 `.agents/skills/hw-design-report` 安装到本机全局技能目录 `~/.agents/skills/`（若使用 Codex 且配置了 `$CODEX_HOME`，可同步放到 `$CODEX_HOME/skills/`），安装完成后运行 `calc_hw.py --help` 验证可用。
+请从 https://github.com/youoshin0614/easyeda-pro-hw-review 下载最新代码，将 `.agents/skills/easyeda-hw-review` 与 `.agents/skills/hw-design-report` 安装到本机全局技能目录 `~/.agents/skills/`（若使用 Codex 且配置了 `$CODEX_HOME`，可同步放到 `$CODEX_HOME/skills/`），安装完成后运行 `calc_hw.py --help` 验证可用。
 ```
 
 ---
