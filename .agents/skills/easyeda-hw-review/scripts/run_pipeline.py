@@ -243,10 +243,13 @@ def main() -> int:
         elif p3.stderr:
             print(f"[WARN] View extraction skipped: {p3.stderr.strip()}", file=sys.stderr)
 
-    # Step 4: Run analytical PDN / SI / 2D Thermal simulation plots
+    # Step 4: Run analytical PDN / SI / 2D Thermal simulation plots (overlaid on real PCB image if extracted!)
     sim_ok = False
     if SIM_SCRIPT.exists():
         sim_cmd = [sys.executable, str(SIM_SCRIPT), "--context", str(ctx_path), "--out-dir", str(assets_dir), "--ta", str(args.ta)]
+        pcb_list = extracted_views.get("pcbs", []) if isinstance(extracted_views, dict) else []
+        if pcb_list and pcb_list[0].get("file"):
+            sim_cmd += ["--pcb-image", str(pcb_list[0]["file"])]
         if args.monochrome:
             sim_cmd.append("--monochrome")
         p4 = subprocess.run(sim_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")

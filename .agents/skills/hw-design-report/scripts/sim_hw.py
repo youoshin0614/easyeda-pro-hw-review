@@ -359,58 +359,109 @@ def run_si_sim(out_dir: Path, monochrome: bool = False) -> Dict[str, Any]:
     }
 
 
-def _build_thermal_hotspots(ctx: Dict[str, Any], ta: float) -> List[Tuple[str, float, float, float, float]]:
+def _build_thermal_hotspots(ctx: Dict[str, Any], ta: float) -> Tuple[float, float, List[Tuple[str, float, float, float, float]], bool]:
     """
-    Build analytical PCB hotspot list: (label, x_mm, y_mm, dT_peak_C, spread_sigma_mm).
-    Uses actual IC/MOSFET designators found in circuit_context.json arranged cleanly
-    on a 100mm x 70mm reference board plane for intuitive thermal spreading visualization.
+    Build analytical PCB hotspot list: (board_w_mm, board_h_mm, [(label, x_mm, y_mm, dT_peak_C, sigma_mm)], has_real_coords).
+    Uses real PCB board_bbox_mil and component_coords from circuit_context.json whenever available!
     """
     comps = ctx.get("components", {})
-    hot_refs: List[Tuple[str, str]] = []
+    pcb = ctx.get("pcb_summary") or {}
+    bbox = pcb.get("board_bbox_mil")
+    coords = pcb.get("component_coords") or {}
+
+    has_real_coords = bool(bbox and len(bbox) == 4 and coords)
+    if has_real_coords:
+        xmin, ymin, xmax, ymax = [float(v) for v in bbox]
+        w_mm = max(10.0, (xmax - xmin) * 0.0254)
+        h_mm = max(10.0, (ymax - ymin) * 0.0254)
+    else:
+        xmin, ymin = 0.0, 0.0
+        w_mm, h_mm = 100.0, 70.0
+
+    # Score components by thermal dissipation priority (skip ultra-low-power MEMS sensors)
+    sensor_skip = ("QMC", "HMC", "AHT", "SHT", "BMP", "BME", "MPU", "ICM", "SC7", "BMI", "LSM", "24C", "W25Q")
+    pwr_kw = ("1117", "LDO", "TPS", "XL7", "MP", "LM", "BUCK", "DCDC", "SY8", "AMS", "ME6", "RT9", "B1212", "B0505")
+    eth_kw = ("RTL8", "W5500", "LAN87", "DP838", "YT85", "KSZ", "PHY")
+    mcu_kw = ("STM32", "ESP32", "GD32", "RP2040", "NRF", "IMX", "RK35", "FPGA", "ZYNQ")
+
+    candidates: List[Tuple[int, str, str, float, float]] = []  # (priority, ref, role, dT, sigma)
     for ref, c in sorted(comps.items()):
         cat = c.get("category", "")
-        val = (c.get("mpn") or c.get("value") or "").upper()
+        text = f"{c.get('mpn','')} {c.get('value','')} {c.get('description','')}".upper()
+        if any(s in text for s in sensor_skip):
+            continue
         if cat == "Transistor/MOSFET":
-            hot_refs.append((ref, "MOSFET"))
-        elif cat == "IC" and any(k in val for k in ("1117", "LDO", "TPS", "XL7", "MP", "LM", "BUCK", "DCDC", "SY8")):
-            hot_refs.append((ref, "PWR_IC"))
-        elif cat == "IC":
-            hot_refs.append((ref, "IC"))
+            candidates.append((1, ref, "MOS", 46.0, min(w_mm, h_mm) * 0.10))
+        elif cat == "IC" and any(k in text for k in pwr_kw):
+            # LDOs generally run hotter than switching Bucks
+            is_ldo = any(k in text for k in ("1117", "LDO", "AMS", "ME6", "RT9"))
+            candidates.append((2 if is_ldo else 3, ref, "LDO" if is_ldo else "DCDC", 42.0 if is_ldo else 26.0, min(w_mm, h_mm) * 0.09))
+        elif cat == "IC" and any(k in text for k in eth_kw):
+            candidates.append((4, ref, "ETH", 28.0, min(w_mm, h_mm) * 0.11))
+        elif cat == "IC" and any(k in text for k in mcu_kw):
+            candidates.append((5, ref, "MCU", 20.0, min(w_mm, h_mm) * 0.12))
 
-    if not hot_refs:
-        return [
-            ("U_LDO (SOT-89)", 72.0, 46.0, 58.0, 10.5),
-            ("U_BUCK (DCDC)", 30.0, 50.0, 34.0, 12.0),
-            ("U_MCU", 48.0, 24.0, 22.0, 13.5),
-        ]
+    candidates.sort(key=lambda x: (x[0], x[1]))
 
-    # Pick up to 4 representative heat sources and place on 100x70mm thermal map
-    slots = [(28.0, 48.0), (72.0, 48.0), (48.0, 22.0), (76.0, 20.0)]
     hotspots: List[Tuple[str, float, float, float, float]] = []
-    for idx, (ref, kind) in enumerate(hot_refs[:4]):
-        x, y = slots[idx]
-        if kind == "MOSFET":
-            hotspots.append((f"{ref} (MOS)", x, y, 52.0, 11.0))
-        elif kind == "PWR_IC":
-            hotspots.append((f"{ref} (PWR)", x, y, 48.0 if idx == 0 else 42.0, 10.5))
+    if has_real_coords:
+        for _prio, ref, role, dt_p, sig in candidates:
+            if ref not in coords:
+                continue
+            pos = coords[ref]
+            hx = (float(pos["x"]) - xmin) * 0.0254
+            hy = (float(pos["y"]) - ymin) * 0.0254
+            if 0.0 <= hx <= w_mm and 0.0 <= hy <= h_mm:
+                hotspots.append((f"{ref} ({role})", hx, hy, dt_p, sig))
+            if len(hotspots) >= 6:
+                break
+
+    if not hotspots:
+        has_real_coords = False
+        w_mm, h_mm = 100.0, 70.0
+        slots = [(28.0, 48.0), (72.0, 48.0), (48.0, 22.0), (76.0, 20.0)]
+        if candidates:
+            for idx, (_prio, ref, role, dt_p, _sig) in enumerate(candidates[:4]):
+                sx, sy = slots[idx]
+                hotspots.append((f"{ref} ({role})", sx, sy, dt_p, 11.5))
         else:
-            hotspots.append((f"{ref} (IC)", x, y, 24.0, 13.0))
-    return hotspots
+            hotspots = [
+                ("U_LDO (LDO)", 72.0, 46.0, 52.0, 10.5),
+                ("U_BUCK (DCDC)", 30.0, 50.0, 32.0, 12.0),
+                ("U_MCU (MCU)", 48.0, 24.0, 22.0, 13.5),
+            ]
+    return w_mm, h_mm, hotspots, has_real_coords
 
 
-def run_thermal_sim(ctx: Dict[str, Any], out_dir: Path, ta: float = 55.0, monochrome: bool = False) -> Dict[str, Any]:
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(8.0, 3.9), dpi=300)
+def run_thermal_sim(
+    ctx: Dict[str, Any],
+    out_dir: Path,
+    ta: float = 55.0,
+    monochrome: bool = False,
+    pcb_image_path: Path | None = None,
+) -> Dict[str, Any]:
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(8.2, 4.0), dpi=300)
 
-    # Panel 1: 2D PCB Surface Thermal Spreading Heatmap (analytical Gaussian superposition)
-    w_mm, h_mm = 100.0, 70.0
-    gx = np.linspace(0, w_mm, 200)
-    gy = np.linspace(0, h_mm, 140)
+    # Panel 1: 2D PCB Surface Thermal Spreading Heatmap (overlaid on real PCB image when available!)
+    w_mm, h_mm, hotspots, has_real_coords = _build_thermal_hotspots(ctx, ta)
+    gx = np.linspace(0, w_mm, 220)
+    gy = np.linspace(0, h_mm, 160)
     X, Y = np.meshgrid(gx, gy)
 
-    hotspots = _build_thermal_hotspots(ctx, ta)
     T_map = np.full_like(X, ta, dtype=float)
     for _lbl, hx, hy, dt_peak, sigma in hotspots:
         T_map += dt_peak * np.exp(-((X - hx) ** 2 + (Y - hy) ** 2) / (2.0 * sigma ** 2))
+
+    # Draw real PCB image underneath if provided and coordinates are real
+    pcb_overlaid = False
+    if has_real_coords and pcb_image_path and pcb_image_path.exists():
+        try:
+            from PIL import Image
+            pcb_im = Image.open(pcb_image_path).convert("RGB")
+            ax1.imshow(pcb_im, extent=[0, w_mm, 0, h_mm], origin="upper", aspect="equal", zorder=1)
+            pcb_overlaid = True
+        except Exception:
+            pcb_overlaid = False
 
     cmap = "Greys" if monochrome else "inferno"
     t_max = float(np.max(T_map))
@@ -421,26 +472,33 @@ def run_thermal_sim(ctx: Dict[str, Any], out_dir: Path, ta: float = 55.0, monoch
         cmap=cmap,
         vmin=ta,
         vmax=max(ta + 65.0, t_max + 5.0),
-        aspect="auto",
+        alpha=0.58 if pcb_overlaid else 1.0,
+        aspect="equal" if pcb_overlaid else "auto",
+        zorder=2,
     )
     levels = np.arange(math.ceil(ta / 10.0) * 10.0, t_max, 12.0)
     if len(levels) >= 2:
-        cs = ax1.contour(X, Y, T_map, levels=levels, colors="white" if not monochrome else "#111111", linewidths=0.7, alpha=0.85)
-        ax1.clabel(cs, inline=True, fontsize=6.8, fmt="%.0f°C")
+        cs = ax1.contour(X, Y, T_map, levels=levels, colors="white" if not monochrome else "#111111", linewidths=0.75, alpha=0.9, zorder=3)
+        ax1.clabel(cs, inline=True, fontsize=6.5, fmt="%.0f°C")
 
-    for lbl, hx, hy, _dt, _s in hotspots:
-        local_t = float(T_map[int(hy / h_mm * 139), int(hx / w_mm * 199)])
-        ax1.scatter([hx], [hy], s=28, marker="s", facecolors="none", edgecolors="cyan" if not monochrome else "black", linewidths=1.1, zorder=5)
+    # Place hotspot callouts with smart anti-overlap offset
+    for idx, (lbl, hx, hy, _dt, _s) in enumerate(hotspots):
+        ix = min(219, max(0, int(hx / w_mm * 219)))
+        iy = min(159, max(0, int(hy / h_mm * 159)))
+        local_t = float(T_map[iy, ix])
+        ax1.scatter([hx], [hy], s=26, marker="s", facecolors="none", edgecolors="cyan" if not monochrome else "black", linewidths=1.1, zorder=5)
+        dy = -5.0 if hy > h_mm * 0.80 else 3.2
+        va = "top" if dy < 0 else "bottom"
         ax1.text(
             hx,
-            hy + 4.5,
-            f"{lbl}\n{local_t:.1f}°C",
+            hy + dy,
+            f"{lbl} {local_t:.0f}°C",
             ha="center",
-            va="bottom",
-            fontsize=7.0,
+            va=va,
+            fontsize=6.4,
             fontweight="bold",
             color="white" if not monochrome else "black",
-            bbox=dict(boxstyle="round,pad=0.18", fc="#111111" if not monochrome else "white", alpha=0.72, ec="none"),
+            bbox=dict(boxstyle="round,pad=0.16", fc="#111111" if not monochrome else "white", alpha=0.78, ec="none"),
             zorder=6,
         )
 
@@ -448,7 +506,8 @@ def run_thermal_sim(ctx: Dict[str, Any], out_dir: Path, ta: float = 55.0, monoch
     cbar.set_label("板面估算温度 (°C)", fontsize=8.0)
     ax1.set_xlabel("PCB X 方向 (mm)")
     ax1.set_ylabel("PCB Y 方向 (mm)")
-    ax1.set_title(f"(a) 2D 板级热扩散热力图 (Ta={ta:.0f}°C, 峰值 {t_max:.1f}°C)")
+    mode_tag = "真实PCB叠加" if pcb_overlaid else ("真实坐标" if has_real_coords else "等效布局")
+    ax1.set_title(f"(a) {mode_tag}热力图 (Ta={ta:.0f}°C, 峰值 {t_max:.1f}°C)", fontsize=9.0)
 
     # Panel 2: Power Device Tj vs Load Current with PASS / WARN / FAIL shaded zones
     vin, vout, iq = 5.0, 3.3, 0.005
@@ -513,6 +572,7 @@ def main() -> int:
     parser.add_argument("--context", required=True, help="Path to circuit_context.json")
     parser.add_argument("--out-dir", required=True, help="Directory to save PNG plots and sim_results.json")
     parser.add_argument("--ta", type=float, default=55.0, help="Ambient temperature Ta in C (default 55 for L2 industrial)")
+    parser.add_argument("--pcb-image", default=None, help="Optional PCB PNG image to overlay 2D thermal heatmap on")
     parser.add_argument("--monochrome", action="store_true", help="Render in pure grayscale instead of engineering color")
     args = parser.parse_args()
 
@@ -520,12 +580,13 @@ def main() -> int:
     ctx = json.loads(Path(args.context).read_text(encoding="utf-8"))
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    pcb_img = Path(args.pcb_image) if args.pcb_image else None
 
     results = {
         "methodology": "Deterministic analytical / lumped equivalent-circuit simulation (NumPy/Matplotlib), NOT 3D FEM.",
         "pdn": run_pdn_sim(ctx, out_dir, monochrome=args.monochrome),
         "si": run_si_sim(out_dir, monochrome=args.monochrome),
-        "thermal": run_thermal_sim(ctx, out_dir, ta=args.ta, monochrome=args.monochrome),
+        "thermal": run_thermal_sim(ctx, out_dir, ta=args.ta, monochrome=args.monochrome, pcb_image_path=pcb_img),
     }
 
     res_path = out_dir / "sim_results.json"

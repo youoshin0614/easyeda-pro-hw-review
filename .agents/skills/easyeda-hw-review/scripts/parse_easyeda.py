@@ -835,6 +835,9 @@ def _parse_epru_v3_stream(
     # PCB state
     pcb_comp_attrs: Dict[str, Dict[str, str]] = defaultdict(dict)
     pcb_comp_ids: Set[str] = set()
+    pcb_comp_pos: Dict[str, Dict[str, Any]] = {}  # comp_id -> {x, y, layer}
+    pcb_outline_xs: List[float] = []
+    pcb_outline_ys: List[float] = []
     pcb_pad_nets: List[Tuple[str, str, str]] = []  # (comp_id, pad_num, net_name)
     pcb_copper_layers: Dict[int, str] = {}
     pcb_net_widths_mil: Dict[str, List[float]] = defaultdict(list)
@@ -960,6 +963,25 @@ def _parse_epru_v3_stream(
                 cid = str(h.get("id") or "")
                 if cid:
                     pcb_comp_ids.add(cid)
+                    cx, cy = b.get("x"), b.get("y")
+                    if isinstance(cx, (int, float)) and isinstance(cy, (int, float)):
+                        pcb_comp_pos[cid] = {
+                            "x": round(float(cx), 2),
+                            "y": round(float(cy), 2),
+                            "layer": int(b.get("layerId", 1)),
+                        }
+            elif rtype == "POLY" and int(b.get("layerId", 0)) == 11:
+                path = b.get("path")
+                if isinstance(path, list) and path:
+                    if path[0] == "R" and len(path) >= 5:
+                        rx, ry, rw, rh = float(path[1]), float(path[2]), float(path[3]), float(path[4])
+                        pcb_outline_xs.extend([rx, rx + rw])
+                        pcb_outline_ys.extend([ry - rh, ry])
+                    else:
+                        nums = [float(v) for v in path if isinstance(v, (int, float))]
+                        for i in range(0, len(nums) - 1, 2):
+                            pcb_outline_xs.append(nums[i])
+                            pcb_outline_ys.append(nums[i + 1])
             elif rtype == "ATTR":
                 pid = str(b.get("parentId") or "")
                 k = str(b.get("key") or "")
@@ -985,6 +1007,12 @@ def _parse_epru_v3_stream(
                     lid = int(b.get("layerId", 0))
                     pcb_copper_layers[lid] = str(b.get("layerName") or ltype)
             elif rtype == "LINE":
+                if int(b.get("layerId", 0)) == 11:
+                    for kx, ky in (("startX", "startY"), ("endX", "endY")):
+                        vx, vy = b.get(kx), b.get(ky)
+                        if isinstance(vx, (int, float)) and isinstance(vy, (int, float)):
+                            pcb_outline_xs.append(float(vx))
+                            pcb_outline_ys.append(float(vy))
                 net_name = str(b.get("netName") or "").strip()
                 width = b.get("width")
                 if net_name and isinstance(width, (int, float)) and width > 0:
@@ -1078,13 +1106,30 @@ def _parse_epru_v3_stream(
             "segment_count": len(widths),
         }
 
+    comp_coords_by_des: Dict[str, Dict[str, Any]] = {}
+    for cid, des in comp_id_to_des.items():
+        if cid in pcb_comp_pos:
+            comp_coords_by_des[des] = pcb_comp_pos[cid]
+
+    board_bbox_mil = None
+    board_size_mm = None
+    if pcb_outline_xs and pcb_outline_ys:
+        xmin, xmax = min(pcb_outline_xs), max(pcb_outline_xs)
+        ymin, ymax = min(pcb_outline_ys), max(pcb_outline_ys)
+        if xmax > xmin and ymax > ymin:
+            board_bbox_mil = [round(xmin, 2), round(ymin, 2), round(xmax, 2), round(ymax, 2)]
+            board_size_mm = [round((xmax - xmin) * 0.0254, 2), round((ymax - ymin) * 0.0254, 2)]
+
     pcb_summary: Optional[Dict[str, Any]] = None
-    if pcb_copper_layers or trace_stats or pcb_via_count:
+    if pcb_copper_layers or trace_stats or pcb_via_count or comp_coords_by_des:
         pcb_summary = {
             "detected_copper_layers": len(pcb_copper_layers) if pcb_copper_layers else None,
             "copper_layer_names": [pcb_copper_layers[k] for k in sorted(pcb_copper_layers)],
+            "board_bbox_mil": board_bbox_mil,
+            "board_size_mm": board_size_mm,
             "via_count": pcb_via_count,
             "differential_pairs": {k: sorted(set(v)) for k, v in pcb_diff_pairs.items()},
+            "component_coords": comp_coords_by_des,
             "net_trace_stats_count": len(trace_stats),
             "net_trace_stats": trace_stats,
         }
