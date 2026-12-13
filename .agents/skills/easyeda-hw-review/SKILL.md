@@ -65,13 +65,13 @@ description: >-
 
 ```powershell
 # 方式 A：直接解析 .epro2 工程压缩包（推荐）
-python .agent/skills/easyeda-hw-review/scripts/parse_easyeda.py --epro2 <path/to/project.epro2> -o circuit_context.json --summary
+python .agents/skills/easyeda-hw-review/scripts/parse_easyeda.py --epro2 <path/to/project.epro2> -o circuit_context.json --summary
 
 # 方式 B：解析 .enet 网表 + bom.csv
-python .agent/skills/easyeda-hw-review/scripts/parse_easyeda.py --enet <path/to/board.enet> --bom <path/to/bom.csv> -o circuit_context.json --summary
+python .agents/skills/easyeda-hw-review/scripts/parse_easyeda.py --enet <path/to/board.enet> --bom <path/to/bom.csv> -o circuit_context.json --summary
 
 # 方式 C：.epro2 结合外部更完整的 bom.csv
-python .agent/skills/easyeda-hw-review/scripts/parse_easyeda.py --epro2 <path/to/project.epro2> --bom <path/to/bom.csv> -o circuit_context.json --summary
+python .agents/skills/easyeda-hw-review/scripts/parse_easyeda.py --epro2 <path/to/project.epro2> --bom <path/to/bom.csv> -o circuit_context.json --summary
 ```
 
 解析完成后，读取 `circuit_context.json`，优先核查：
@@ -86,43 +86,43 @@ python .agent/skills/easyeda-hw-review/scripts/parse_easyeda.py --epro2 <path/to
 1. **电源树与功率热设计**
    - DCDC / LDO 反馈分压核验：
      ```powershell
-     python .agent/skills/easyeda-hw-review/scripts/calc_hw.py divider --vref 0.8 --rtop 33k --rbot 10k --tol 1
+     python .agents/skills/easyeda-hw-review/scripts/calc_hw.py divider --vref 0.8 --rtop 33k --rbot 10k --tol 1
      ```
    - LDO 功耗与结温核验（L2 默认 `--ta 55`）：
      ```powershell
-     python .agent/skills/easyeda-hw-review/scripts/calc_hw.py ldo --vin 12 --vout 3.3 --iout 250m --rja 60 --ta 55 --vdrop 1.1
+     python .agents/skills/easyeda-hw-review/scripts/calc_hw.py ldo --vin 12 --vout 3.3 --iout 250m --rja 60 --ta 55 --vdrop 1.1
      ```
    - MOSFET 导通/开关损耗与栅极驱动核验：
      ```powershell
-     python .agent/skills/easyeda-hw-review/scripts/calc_hw.py mosfet --irms 3 --rds 25m --rja 50 --ta 55 --vgs 3.3 --vgsth 1.8
+     python .agents/skills/easyeda-hw-review/scripts/calc_hw.py mosfet --irms 3 --rds 25m --rja 50 --ta 55 --vgs 3.3 --vgsth 1.8
      ```
    - Buck 电感纹波与饱和电流核验：
      ```powershell
-     python .agent/skills/easyeda-hw-review/scripts/calc_hw.py buck --vin 24 --vout 5 --iout 2 --fsw 500k --ind 10u --isat 4.2
+     python .agents/skills/easyeda-hw-review/scripts/calc_hw.py buck --vin 24 --vout 5 --iout 2 --fsw 500k --ind 10u --isat 4.2
      ```
    - 电源走线载流与压降（IPC-2152，若 `.epcb` 提供线宽或用户提供线宽）：
      ```powershell
-     python .agent/skills/easyeda-hw-review/scripts/calc_hw.py trace --current 2.5 --width-mm 1.0 --oz 1 --layer external --with-plane --dt 10 --length-mm 60
+     python .agents/skills/easyeda-hw-review/scripts/calc_hw.py trace --current 2.5 --width-mm 1.0 --oz 1 --layer external --with-plane --dt 10 --length-mm 60
      ```
 2. **模拟采集与分压前端（L2 重点）**
    - 电压采集分压极值与戴维南源阻抗核验（通过 `--vmax` 检查是否超 MCU ADC 耐压）：
      ```powershell
-     python .agent/skills/easyeda-hw-review/scripts/calc_hw.py divider --vin 28 --rtop 100k --rbot 10k --tol 1 --vmax 3.3
+     python .agents/skills/easyeda-hw-review/scripts/calc_hw.py divider --vin 28 --rtop 100k --rbot 10k --tol 1 --vmax 3.3
      ```
    - RC 抗混叠/滤波截止频率与 12-bit/16-bit 建立时间核验：
      ```powershell
-     python .agent/skills/easyeda-hw-review/scripts/calc_hw.py rc --r 1k --c 100n --fsig 1k --filter-type lp
+     python .agents/skills/easyeda-hw-review/scripts/calc_hw.py rc --r 1k --c 100n --fsig 1k --filter-type lp
      ```
 3. **数字接口与启动链**
    - 核查 `circuit_context.json` 中 UART（TX-RX 交叉）、SPI（MOSI/MISO/CLK/CS）、CAN/RS485（收发器方向引脚与 120Ω 终端电阻、ESD/TVS）、SWD/JTAG、BOOT/NRST 电平状态。
    - I2C 上拉电阻窗口核验：
      ```powershell
-     python .agent/skills/easyeda-hw-review/scripts/calc_hw.py i2c --vdd 3.3 --cbus 100p --mode fast --rpull 4.7k
+     python .agents/skills/easyeda-hw-review/scripts/calc_hw.py i2c --vdd 3.3 --cbus 100p --mode fast --rpull 4.7k
      ```
 4. **高速接口与 PDN（仅 L3 强制执行）**
    - 计算核心电源轨 PDN 目标阻抗与去耦电容自谐振频率（SRF）：
      ```powershell
-     python .agent/skills/easyeda-hw-review/scripts/calc_hw.py pdn --vrail 1.1 --ripple-pct 3 --imax 3 --dt-response 20u --cap 100n --esl 0.5n
+     python .agents/skills/easyeda-hw-review/scripts/calc_hw.py pdn --vrail 1.1 --ripple-pct 3 --imax 3 --dt-response 20u --cap 100n --esl 0.5n
      ```
    - 检查差分对 AC 耦合电容位置、端接电阻、参考平面完整性及 6 层叠层规划。
 5. **专项电路审查（按需加载）**

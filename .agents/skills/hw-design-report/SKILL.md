@@ -44,15 +44,15 @@ description: >-
 5. **原理图/PCB 视图渲染、解析仿真图表与 PDF 一键导出**：
    - 如需在报告中嵌入 **原理图缩览与 PCB 顶/底层布局图**，严禁使用 GUI 截屏；优先调用 [render_epro2_views.py](./scripts/render_epro2_views.py) 直接从 `.epro2` 离线渲染 300-DPI 黑白矢量图（若用户已手工导出官方高清原理图/PCB PNG，可直接替换对应路径嵌入）：
      ```powershell
-     python .agent/skills/hw-design-report/scripts/render_epro2_views.py --epro2 <project.epro2> --out-dir report_assets
+     python .agents/skills/hw-design-report/scripts/render_epro2_views.py --epro2 <project.epro2> --out-dir report_assets
      ```
    - 如需在报告中纳入 **PDN 频域阻抗仿真、信号完整性（SI）仿真与热网络/载流仿真图表**，运行 [sim_hw.py](./scripts/sim_hw.py) 生成 300-DPI 黑白灰度工程图与 `sim_results.json`（文档中须明确标注为“解析/等效电路仿真”，不得伪称 3D FEM 或实测）：
      ```powershell
-     python .agent/skills/hw-design-report/scripts/sim_hw.py --context circuit_context.json --out-dir report_assets
+     python .agents/skills/hw-design-report/scripts/sim_hw.py --context circuit_context.json --out-dir report_assets
      ```
    - 编写完正式黑白版 Markdown 报告后，调用 [export_pdf.py](./scripts/export_pdf.py) 导出 A4 受控打印版 PDF（默认自动生成**第 1 页可点击纸质印刷式目录页** + **PDF 侧边栏多级书签 `/Outlines`** + 页眉页脚页码）：
      ```powershell
-     python .agent/skills/hw-design-report/scripts/export_pdf.py -i <report.md> -o <report.pdf>
+     python .agents/skills/hw-design-report/scripts/export_pdf.py -i <report.md> -o <report.pdf>
      ```
 
 ---

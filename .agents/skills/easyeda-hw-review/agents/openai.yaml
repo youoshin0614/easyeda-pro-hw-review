@@ -1,0 +1,4 @@
+interface:
+  display_name: "EasyEDA Pro 硬件审查"
+  short_description: "嘉立创 EDA 专业版零幻觉网表解析、定量验算与 L1/L2/L3 + P0/P1/P2 分级审查"
+  default_prompt: "请使用 $easyeda-hw-review 解析当前工作区的嘉立创 .epro2 或 .enet + bom.csv 文件，按 L2 工控板标准执行 Python 定量验算并输出 P0/P1/P2 审查报告。"

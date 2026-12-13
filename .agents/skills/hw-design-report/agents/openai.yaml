@@ -1,0 +1,4 @@
+interface:
+  display_name: "硬件详细设计报告 (PDF)"
+  short_description: "生成正式黑白排版硬件详细设计说明书（含原理图/PCB高清图、PDN/SI/热仿真与可点击目录 PDF）"
+  default_prompt: "请使用 $hw-design-report 基于 circuit_context.json 生成正式黑白排版硬件详细设计报告，嵌入原生高清原理图/PCB 与解析仿真曲线，并导出带第 1 页可点击目录与侧边栏书签的 A4 PDF。"

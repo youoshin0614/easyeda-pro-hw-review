@@ -18,7 +18,7 @@
 ### 1.2 光耦饱和驱动与 CTR 降额（强制调用 `calc_hw.py opto`）
 - 工业级光耦（如 PC817 / TLP291 / EL357N）必须按**最低分档 $\text{CTR}_{\min}$**（如 50%）并叠加温度/老化降额系数（默认 `0.5 ~ 0.7`）计算饱和裕量：
   ```powershell
-  python .agent/skills/easyeda-hw-review/scripts/calc_hw.py opto --vin 24 --vf 1.2 --rled 4.7k --ctr-min 50 --vcc-out 3.3 --rpull 10k
+  python .agents/skills/easyeda-hw-review/scripts/calc_hw.py opto --vin 24 --vf 1.2 --rled 4.7k --ctr-min 50 --vcc-out 3.3 --rpull 10k
   ```
 - **🔴 P0**：过驱动系数 $K_{\text{sat}} < 1.0$（无法可靠饱和拉低，高温下必丢信号），或 $I_F > I_{F,\max}$（烧毁发光二极管），或限流电阻功率超封装额定（如 0402 超过 62.5mW，0603 超过 100mW）。
 - **🟡 P1**：$1.0 \le K_{\text{sat}} < 2.0$（老化或高温下饱和裕量不足），或 24V 直流输入光耦缺少反并联保护二极管（防反接击穿 LED，常规光耦 $V_R \approx 5\text{ V}$）。
@@ -33,7 +33,7 @@
 - **🟡 P1：缺少 120Ω 终端电阻预留或失效保护偏置（Fail-Safe）**
   - 非内置真失效保护的收发器（如老式 MAX485/SP485），总线空闲时需确认上下拉电阻能否提供 $V_{AB,\text{idle}} > 200\text{ mV}$：
     ```powershell
-    python .agent/skills/easyeda-hw-review/scripts/calc_hw.py rs485 --vcc 3.3 --rbias 1k --rterm 120 --nodes 32 --ul 0.125
+    python .agents/skills/easyeda-hw-review/scripts/calc_hw.py rs485 --vcc 3.3 --rbias 1k --rterm 120 --nodes 32 --ul 0.125
     ```
 - **🟡 P1（L2 必查）：对外接口三级防护缺失**
   - 工业现场 RS485 接口建议配置：总线专用 TVS（如 `SM712`，非对称 `-7V/+12V` 钳位）+ 限流电阻/PTC（`10Ω` 或自恢复保险丝）+ 共模电感（可选）。若使用普通 5V 单向 TVS 钳位 A/B 线，负共模电压（-7V）下会直接导通拉死总线（**🔴 P0**）！
@@ -54,7 +54,7 @@
   - 10/100M RMII 参考时钟必须为 **50 MHz ±50 ppm**（或 PHY 接 **25 MHz ±50 ppm** 晶振倍频输出 50MHz 给 MAC）；严禁使用 MCU 内部 RC 振荡器作为以太网时钟源。
   - 核查晶振负载电容匹配：
     ```powershell
-    python .agent/skills/easyeda-hw-review/scripts/calc_hw.py xtal --c1 22p --c2 22p --cstray 4p --cl-target 15p
+    python .agents/skills/easyeda-hw-review/scripts/calc_hw.py xtal --c1 22p --c2 22p --cstray 4p --cl-target 15p
     ```
 - **🟡 P1：RMII `REF_CLK` 串联匹配与等长**
   - 50MHz `REF_CLK`、TXD[1:0]、TX_EN、RXD[1:0]、CRS_DV 建议源端串联 `22Ω ~ 33Ω` 匹配电阻，减少过冲与 EMI 辐射。
@@ -89,7 +89,7 @@
   - 多颗 DDR4 采用 Fly-by 拓扑时，末端须经 `39Ω`（或 `40Ω`）端接到 `VTT`（`0.6V`），且 `VTT` 电源必须具备 **Sink & Source 双向电流能力**（如 TPS51200），严禁用普通单向 LDO 替代（**🔴 P0**）！
   - 运行脚本校核时序 Skew 占比与 VTT 功耗：
     ```powershell
-    python .agent/skills/easyeda-hw-review/scripts/calc_hw.py ddr --rate 2400 --vddq 1.2 --rtt 39 --lines 24 --skew-mm 2.5
+    python .agents/skills/easyeda-hw-review/scripts/calc_hw.py ddr --rate 2400 --vddq 1.2 --rtt 39 --lines 24 --skew-mm 2.5
     ```
 - **🟡 P1：参考平面与去耦覆频**
   - 所有 DQ/DQS/DM 字节组必须以完整 `GND` 为参考平面，严禁跨电源分割；`VDDQ`（1.2V）须通过 `calc_hw.py pdn` 校核目标阻抗 $Z_{\text{target}}$。

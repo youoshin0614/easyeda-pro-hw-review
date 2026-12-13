@@ -15,9 +15,11 @@
 
 ```text
 .
-├── .agent/skills/
+├── AGENTS.md                             # Codex / 多 Agent 全局红线与命令入口
+├── .agents/skills/                       # 标准 Agent Skills 目录（兼容 Codex / Antigravity / Claude Code）
 │   ├── easyeda-hw-review/
 │   │   ├── SKILL.md                      # 硬件自动化审查 SOP、红线与 P0/P1/P2 输出模板
+│   │   ├── agents/openai.yaml            # Codex UI 技能元数据
 │   │   ├── references/
 │   │   │   └── special_circuits.md       # 隔离电源/光耦、RS485/CAN、以太网 PHY、DDR3/4 专项细则
 │   │   └── scripts/
@@ -25,6 +27,7 @@
 │   │       └── calc_hw.py                # 12 合 1 硬件定量验算脚本（零第三方依赖）
 │   └── hw-design-report/
 │       ├── SKILL.md                      # 企业级正式黑白排版硬件详细设计报告规范
+│       ├── agents/openai.yaml            # Codex UI 技能元数据
 │       └── scripts/
 │           ├── render_epro2_views.py     # 无损提取 .epro2 内置高清原理图与 PCB 视图（保留原色/黑白可选）
 │           ├── sim_hw.py                 # PDN 频域阻抗 / SI / 热网络解析仿真与 300-DPI 绘图
@@ -52,11 +55,11 @@
 
 ```bash
 # 直接解析 .epro2 工程压缩包（推荐）
-python .agent/skills/easyeda-hw-review/scripts/parse_easyeda.py \
+python .agents/skills/easyeda-hw-review/scripts/parse_easyeda.py \
   --epro2 path/to/project.epro2 -o circuit_context.json --summary
 
 # 或解析导出的 .enet 网表 + bom.csv
-python .agent/skills/easyeda-hw-review/scripts/parse_easyeda.py \
+python .agents/skills/easyeda-hw-review/scripts/parse_easyeda.py \
   --enet path/to/board.enet --bom path/to/bom.csv -o circuit_context.json --summary
 ```
 
@@ -81,32 +84,40 @@ python .agent/skills/easyeda-hw-review/scripts/parse_easyeda.py \
 
 示例：
 ```bash
-python .agent/skills/easyeda-hw-review/scripts/calc_hw.py ldo --vin 12V --vout 3.3V --iout 250m --rja 60 --ta 55 --vdrop 1.1
-python .agent/skills/easyeda-hw-review/scripts/calc_hw.py buck --vin 24V --vout 5V --iout 2 --fsw 500k --ind 10uH --isat 4.2
-python .agent/skills/easyeda-hw-review/scripts/calc_hw.py opto --vin 24V --vf 1.2 --rled 4.7k --ctr-min 50 --vcc-out 3.3V --rpull 10k
+python .agents/skills/easyeda-hw-review/scripts/calc_hw.py ldo --vin 12V --vout 3.3V --iout 250m --rja 60 --ta 55 --vdrop 1.1
+python .agents/skills/easyeda-hw-review/scripts/calc_hw.py buck --vin 24V --vout 5V --iout 2 --fsw 500k --ind 10uH --isat 4.2
+python .agents/skills/easyeda-hw-review/scripts/calc_hw.py opto --vin 24V --vf 1.2 --rled 4.7k --ctr-min 50 --vcc-out 3.3V --rpull 10k
 ```
 
 ### 4. 生成企业级硬件详细设计报告（PDF）
 
 ```bash
 # 1. 无损提取 .epro2 内置高清彩色原理图与 PCB 图（加 --monochrome 可输出灰度版）
-python .agent/skills/hw-design-report/scripts/render_epro2_views.py \
+python .agents/skills/hw-design-report/scripts/render_epro2_views.py \
   --epro2 path/to/project.epro2 --out-dir report_assets
 
 # 2. 运行 PDN / SI / 热网络解析仿真并生成 300-DPI 黑白工程曲线
-python .agent/skills/hw-design-report/scripts/sim_hw.py \
+python .agents/skills/hw-design-report/scripts/sim_hw.py \
   --context circuit_context.json --out-dir report_assets
 
 # 3. 导出正式黑白排版 A4 PDF（自动生成第 1 页可点击目录页 + PDF 侧边栏多级书签）
-python .agent/skills/hw-design-report/scripts/export_pdf.py \
+python .agents/skills/hw-design-report/scripts/export_pdf.py \
   -i project_report.md -o project_report.pdf
 ```
 
 ---
 
-## 在 Antigravity / AI Agent 中使用
+## 在 OpenAI Codex / Antigravity 中使用
 
-将本仓库作为工作区打开，或将其中的 `.agent/skills/` 目录复制到你的硬件工程根目录，AI Agent 将自动发现并加载 `easyeda-hw-review` 与 `hw-design-report` 两套技能。
+本仓库完全遵循开放 **Agent Skills 规范（`.agents/skills/` + `AGENTS.md`）**，同时兼容 **OpenAI Codex（CLI / App）** 与 **Antigravity**：
+
+### 方式 1：项目级使用（推荐）
+直接克隆本仓库作为工作区，或将根目录的 `AGENTS.md` 与 `.agents/skills/` 复制到你的硬件工程根目录：
+- **Codex**：在对话中输入 `$easyeda-hw-review` 或 `$hw-design-report` 即可显式调用，或直接让 Codex 审查 `.epro2` 文件（会自动按 `description` 触发）。
+- **Antigravity**：打开工作区后自动发现 `.agents/skills/` 下的两套技能。
+
+### 方式 2：Codex 全局安装
+将 `.agents/skills/easyeda-hw-review` 与 `.agents/skills/hw-design-report` 复制到本机全局目录 `~/.agents/skills/`（或 `$CODEX_HOME/skills/`），即可在任意项目中随时通过 `$easyeda-hw-review` 与 `$hw-design-report` 调用。
 
 ## License
 
