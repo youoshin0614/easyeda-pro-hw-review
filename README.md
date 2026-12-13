@@ -107,17 +107,75 @@ python .agents/skills/hw-design-report/scripts/export_pdf.py \
 
 ---
 
-## 在 OpenAI Codex / Antigravity 中使用
+## 一键安装 Skill 的 Prompt（直接复制发给 AI Agent）
 
-本仓库完全遵循开放 **Agent Skills 规范（`.agents/skills/` + `AGENTS.md`）**，同时兼容 **OpenAI Codex（CLI / App）** 与 **Antigravity**：
+如果你正在使用 **OpenAI Codex（CLI / App）**、**Antigravity** 或其他支持 `.agents/skills/` 的 AI Agent，直接把下面对应的提示词复制发送给你的 Agent，它会自动完成拉取、安装与环境校验：
 
-### 方式 1：项目级使用（推荐）
-直接克隆本仓库作为工作区，或将根目录的 `AGENTS.md` 与 `.agents/skills/` 复制到你的硬件工程根目录：
-- **Codex**：在对话中输入 `$easyeda-hw-review` 或 `$hw-design-report` 即可显式调用，或直接让 Codex 审查 `.epro2` 文件（会自动按 `description` 触发）。
-- **Antigravity**：打开工作区后自动发现 `.agents/skills/` 下的两套技能。
+### 安装到当前工作区（推荐）
+```text
+请帮我安装来自 GitHub 仓库 https://github.com/youoshin0614/hardware_ai 的 EasyEDA Pro 硬件审查与详细设计报告 Skill 套件到当前工作区：
+1. 克隆或下载该仓库，将 `AGENTS.md` 与 `.agents/skills/`（包含 `easyeda-hw-review` 和 `hw-design-report` 两个技能）复制到当前工作区根目录；
+2. 如需生成 PDN/SI/热仿真图与 PDF 报告，请使用当前环境的 Python 安装 `requirements.txt` 中的可选依赖（numpy、matplotlib、Pillow、pymupdf）；
+3. 运行 `python .agents/skills/easyeda-hw-review/scripts/calc_hw.py --help` 验证安装成功，并告诉我可以直接开始审查 `.epro2` 工程。
+```
 
-### 方式 2：Codex 全局安装
-将 `.agents/skills/easyeda-hw-review` 与 `.agents/skills/hw-design-report` 复制到本机全局目录 `~/.agents/skills/`（或 `$CODEX_HOME/skills/`），即可在任意项目中随时通过 `$easyeda-hw-review` 与 `$hw-design-report` 调用。
+### 安装为全局 Skill（Codex / Antigravity 跨项目通用）
+```text
+请从 https://github.com/youoshin0614/hardware_ai 下载最新代码，将 `.agents/skills/easyeda-hw-review` 与 `.agents/skills/hw-design-report` 安装到本机全局技能目录 `~/.agents/skills/`（若使用 Codex 且配置了 `$CODEX_HOME`，可同步放到 `$CODEX_HOME/skills/`），安装完成后运行 `calc_hw.py --help` 验证可用。
+```
+
+---
+
+## 完整使用教程
+
+### 第 1 步：从嘉立创 EDA 专业版导出工程文件
+
+> 本套件**严禁 GUI 接管电脑**且**严禁看 PDF 猜连线**，请用以下任一方式导出结构化工程文件并放入工作区（或直接拖拽给 Agent）：
+
+- **方式 A（强烈推荐，一步到位）**：在嘉立创 EDA 专业版菜单栏点击 **`文件 -> 另存为工程文件 (.epro2)`**。
+  - `.epro2` 内自带全部原理图页、PCB 连通网表（`PAD_NET`）、立创商城物料编号（LCSC）、线宽统计以及官方高清原图，支持零幻觉审查、BOM 错配检查与原图提取。
+- **方式 B（仅网表 + BOM）**：依次点击 **`导出 -> 网表 (.enet)`** 与 **`导出 -> BOM (.csv)`**（自动兼容 UTF-8 / GBK 与中英文表头）。
+
+### 第 2 步：在对话框中触发硬件审查（`$easyeda-hw-review`）
+
+把 `.epro2` 路径发给 Codex / Antigravity，直接按场景发以下 Prompt 即可：
+
+- **场景 1：2~4 层工控/采集板全面审查（默认 L2）**
+  ```text
+  请使用 $easyeda-hw-review 审查这个工程：./my_board.epro2
+  按 L2（2~4层工控板，环温 55°C）标准执行：
+  1. 先用 parse_easyeda.py 解析网表并检查原理图标称值与立创物料（LCSC）是否错配；
+  2. 所有电源反馈、LDO/MOSFET 结温、电感纹波、I2C 上拉与走线载流全部走 calc_hw.py 验算；
+  3. 按 P0 必死 / P1 工程隐患 / P2 折叠输出审查报告与整改清单。
+  ```
+- **场景 2：6 层高速数字板审查（L3）**
+  ```text
+  请使用 $easyeda-hw-review 按 L3（6层高速板）标准审查 ./highspeed_board.epro2，重点核查核心轨 PDN 目标阻抗、DDR4 端接与时序 Skew、以太网 PHY 时钟与差分阻抗。
+  ```
+- **场景 3：单项电路快速定量验算**
+  ```text
+  帮我用 calc_hw.py 算一下：24V 输入通过 4.7kΩ 驱动 PC817 光耦（CTR_min=50%），输出侧 3.3V 配 10kΩ 上拉，在工业老化降额下饱和裕量够不够？
+  ```
+
+### 第 3 步：一键生成正式黑白版硬件详细设计报告（PDF）
+
+审查完成后，直接发以下 Prompt 即可输出可直接交付评审/归档的 A4 PDF：
+
+```text
+请使用 $hw-design-report 基于刚刚生成的 circuit_context.json，为这个项目生成正式黑白排版风格的硬件详细设计报告并导出 PDF：
+1. 调用 render_epro2_views.py 提取 .epro2 内置高清彩色原理图与 PCB 图嵌入报告；
+2. 调用 sim_hw.py 生成 PDN 频域阻抗、信号完整性（SI）与热网络解析仿真曲线并填入定量表格；
+3. 调用 export_pdf.py 导出带“第 1 页可点击目录页 + PDF 侧边栏多级书签”的 A4 PDF 版本。
+```
+
+### 第 4 步：常见问题（FAQ）
+
+1. **为什么不能只发 PDF 原理图？**
+   - 看 PDF 截图容易把跨页网络、相近引脚号看错产生幻觉；解析 `.epro2` 或 `.enet` 能 100% 还原精确连通关系与 LCSC 物料绑定。
+2. **报告里的 PDN / SI / 热仿真图是实测数据吗？**
+   - 不是。`sim_hw.py` 输出的是基于真实网表电容/器件参数的**解析与等效电路仿真（Analytical Simulation）**，用于投板前定位反谐振峰、上升沿超标与热瓶颈；所有样机实测项在报告中统一标记为 `[TBD]`。
+3. **如何将原理图/PCB 切换为纯黑白打印图？**
+   - 运行 `render_epro2_views.py` 时加上 `--monochrome` 参数即可；不加参数默认保留嘉立创原生彩色高清图。
 
 ## License
 
