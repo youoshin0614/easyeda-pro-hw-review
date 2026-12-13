@@ -23,6 +23,7 @@
 │   │   ├── references/
 │   │   │   └── special_circuits.md       # 隔离电源/光耦、RS485/CAN、以太网 PHY、DDR3/4 专项细则
 │   │   └── scripts/
+│   │       ├── run_pipeline.py           # 【开箱即用一键流水线】解析 + 自动预审 + 高清原图 + 2D热力图/PDN/SI仿真
 │   │       ├── parse_easyeda.py          # 嘉立创 .epro2 / .enet / bom.csv 解析器（零第三方依赖）
 │   │       └── calc_hw.py                # 12 合 1 硬件定量验算脚本（零第三方依赖）
 │   └── hw-design-report/
@@ -51,16 +52,12 @@
   ```
   PDF 导出使用本机已安装的 Microsoft Edge 或 Google Chrome 无头打印，无需额外安装 LaTeX 或 wkhtmltopdf。
 
-### 2. 解析嘉立创工程
+### 2. 一键运行开箱即用流水线（推荐，5 秒全自动出图与预审）
 
 ```bash
-# 直接解析 .epro2 工程压缩包（推荐）
-python .agents/skills/easyeda-hw-review/scripts/parse_easyeda.py \
-  --epro2 path/to/project.epro2 -o circuit_context.json --summary
-
-# 或解析导出的 .enet 网表 + bom.csv
-python .agents/skills/easyeda-hw-review/scripts/parse_easyeda.py \
-  --enet path/to/board.enet --bom path/to/bom.csv -o circuit_context.json --summary
+# 一条命令自动完成：.epro2 解析 + BOM错配/悬空引脚预审 + 原生高清彩色原理图/PCB提取 + 2D热力图/PDN/SI仿真
+python .agents/skills/easyeda-hw-review/scripts/run_pipeline.py \
+  --epro2 path/to/project.epro2 --out-dir review_output
 ```
 
 ### 3. 硬件电路定量验算（`calc_hw.py`）

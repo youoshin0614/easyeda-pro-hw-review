@@ -14,21 +14,17 @@ This repository provides Agent Skills compliant with the open Agent Skills speci
 - **`$easyeda-hw-review`** (`.agents/skills/easyeda-hw-review/SKILL.md`): Deterministic EasyEDA Pro schematic & PCB review SOP (includes specialized checklists in `references/special_circuits.md` for isolated power/optocouplers, RS485/CAN, Ethernet PHY, and DDR3/DDR4).
 - **`$hw-design-report`** (`.agents/skills/hw-design-report/SKILL.md`): Formal monochrome enterprise hardware detailed design report generator with native `.epro2` HD schematic/PCB extraction (`render_epro2_views.py`), analytical PDN/SI/thermal simulation plots (`sim_hw.py`), and A4 PDF export with clickable Page-1 TOC & sidebar bookmarks (`export_pdf.py`).
 
-## Quick Commands
+## Quick Commands (Out-of-the-Box 1-Command Flow)
 
 ```bash
-# Parse EasyEDA Pro project
-python .agents/skills/easyeda-hw-review/scripts/parse_easyeda.py --epro2 <project.epro2> -o circuit_context.json --summary
+# 1. One-command parse + automated pre-audit + HD schematic/PCB views + 2D thermal/PDN/SI plots
+python .agents/skills/easyeda-hw-review/scripts/run_pipeline.py --epro2 <project.epro2> --out-dir review_output
 
-# Quantitative verification
+# 2. Quantitative verification (zero mental math)
 python .agents/skills/easyeda-hw-review/scripts/calc_hw.py --help
 
-# Extract native HD schematic & PCB images from .epro2 (color default; --monochrome optional)
-python .agents/skills/hw-design-report/scripts/render_epro2_views.py --epro2 <project.epro2> --out-dir report_assets
-
-# Run analytical PDN / SI / thermal simulation plots
-python .agents/skills/hw-design-report/scripts/sim_hw.py --context circuit_context.json --out-dir report_assets
-
-# Export formal A4 PDF with clickable Page-1 TOC + sidebar bookmarks
+# 3. Export formal A4 PDF (auto Page-1 clickable TOC + sidebar bookmarks; no emojis or raw LaTeX in PDF)
 python .agents/skills/hw-design-report/scripts/export_pdf.py -i <report.md> -o <report.pdf>
 ```
+
+> **Out-of-the-Box Delivery Rule**: Always run `run_pipeline.py` first and read `review_output/audit_summary.json` instead of writing ad-hoc scripts to inspect raw `circuit_context.json`. Unless the user explicitly asks for text-only output, always generate and deliver the complete A4 PDF with embedded HD schematic/PCB images and 2D thermal/PDN/SI plots.

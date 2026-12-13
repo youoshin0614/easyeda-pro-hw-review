@@ -493,9 +493,10 @@ def calc_pdn(args: argparse.Namespace) -> Dict[str, Any]:
 def calc_i2c(args: argparse.Namespace) -> Dict[str, Any]:
     vdd = args.vdd
     cbus = parse_eng(args.cbus)
-    mode_tr = {"std": 1000e-9, "fast": 300e-9, "fast_plus": 120e-9}[args.mode]
+    norm_mode = "std" if args.mode == "standard" else args.mode
+    mode_tr = {"std": 1000e-9, "fast": 300e-9, "fast_plus": 120e-9}[norm_mode]
     vol = 0.4
-    iol = 3e-3 if args.mode != "fast_plus" else 20e-3
+    iol = 3e-3 if norm_mode != "fast_plus" else 20e-3
 
     r_min = (vdd - vol) / iol
     r_max = mode_tr / (0.8473 * cbus)
@@ -889,7 +890,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_i2c = sub.add_parser("i2c", help="I2C pull-up resistor window verification")
     p_i2c.add_argument("--vdd", type=parse_eng, default=3.3, help="Bus voltage VDD (V, default 3.3)")
     p_i2c.add_argument("--cbus", default="100p", help="Estimated bus capacitance (default 100p)")
-    p_i2c.add_argument("--mode", choices=["std", "fast", "fast_plus"], default="fast", help="I2C speed mode")
+    p_i2c.add_argument("--mode", choices=["std", "standard", "fast", "fast_plus"], default="fast", help="I2C speed mode")
     p_i2c.add_argument("--rpull", default=None, help="Actual pull-up resistor to verify (e.g. 4.7k)")
     p_i2c.set_defaults(func=calc_i2c)
 

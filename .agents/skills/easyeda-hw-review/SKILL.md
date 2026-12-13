@@ -57,27 +57,27 @@ description: >-
 
 ---
 
-## 四、审查标准作业程序（SOP）
+## 四、开箱即用标准作业程序（Out-of-the-Box SOP，3 步直出 PDF）
 
-### Step 1：解析工程文件，构建 `circuit_context.json`
+> **Windows Python 避坑提示**：若 `python` 命中 WindowsApps 假壳报错，优先依次尝试：
+> `"$env:LOCALAPPDATA\Python\bin\python.exe"` → `py` → `python3` → `python`（不要在多个命令里反复摸索）。
 
-根据用户提供的文件类型，调用 [parse_easyeda.py](./scripts/parse_easyeda.py)：
+### Step 1：一条命令完成解析 + 预审 + 高清原图 + 2D 热力图/PDN/SI 仿真
+
+**严禁**手写临时脚本去一行行翻几千行的 `circuit_context.json`！直接运行一键总控脚本 [run_pipeline.py](./scripts/run_pipeline.py)：
 
 ```powershell
-# 方式 A：直接解析 .epro2 工程压缩包（推荐）
-python .agents/skills/easyeda-hw-review/scripts/parse_easyeda.py --epro2 <path/to/project.epro2> -o circuit_context.json --summary
-
-# 方式 B：解析 .enet 网表 + bom.csv
-python .agents/skills/easyeda-hw-review/scripts/parse_easyeda.py --enet <path/to/board.enet> --bom <path/to/bom.csv> -o circuit_context.json --summary
-
-# 方式 C：.epro2 结合外部更完整的 bom.csv
-python .agents/skills/easyeda-hw-review/scripts/parse_easyeda.py --epro2 <path/to/project.epro2> --bom <path/to/bom.csv> -o circuit_context.json --summary
+python .agents/skills/easyeda-hw-review/scripts/run_pipeline.py --epro2 "<path/to/project.epro2>" --out-dir review_output
+# 若仅有 .enet + bom.csv：
+python .agents/skills/easyeda-hw-review/scripts/run_pipeline.py --enet "<board.enet>" --bom "<bom.csv>" --out-dir review_output
 ```
 
-解析完成后，读取 `circuit_context.json`，优先核查：
-1. `summary` 与 `anomalies.single_pin_nets`（排查误标网络名导致的跨页断连或悬空引脚）。
-2. `anomalies.bom_vs_netlist`（排查网表与 BOM 器件遗漏/多出）。
-3. `power_rails`（盘点所有电源轨电压、挂载 IC 数量与去耦电容覆盖率）。
+该命令 5 秒内自动产出：
+1. `review_output/audit_summary.json`（**直接读取此精炼文件即可**）：已自动汇总关键 IC 引脚连通表、**全板原理图标称值 vs 立创物料（LCSC）错配清单**、过滤掉通用未用 GPIO 后的**真悬空引脚**、各电源轨去耦电容与 PCB 最小线宽、以及自动识别出的专项电路域（`ethernet_phy` / `rs485_can` / `isolation_opto` / `ddr`）。
+2. `review_output/assets/sch_*.png` & `pcb_*.png`：嘉立创原生高清彩色原理图与 PCB 图（零 GUI 截屏）。
+3. `review_output/assets/thermal_sim.png`、`pdn_sim.png`、`si_sim.png` 与 `sim_results.json`：2D 板级热扩散热力图、PDN 合规区/反谐振峰图、SI 规范模板图。
+
+若 `detected_special_domains` 非空，再按需读取 [special_circuits.md](./references/special_circuits.md)。
 
 ### Step 2：分域检查与强制脚本验算
 
@@ -130,44 +130,18 @@ python .agents/skills/easyeda-hw-review/scripts/parse_easyeda.py --epro2 <path/t
 
 ---
 
-## 五、强制输出模板
+## 五、默认交付标准（对话精要 + 正式图文 A4 PDF 同步直出）
 
-审查报告必须严格按以下结构输出：
+**开箱即用红线**：只要用户发起硬件审查（除非用户明确说“只要纯文字不要 PDF”），**必须默认自动完成以下两项交付**，禁止只输出纯文字等用户追问 PDF：
 
-```markdown
-# 硬件设计审查报告：<项目名称>
-
-- **审查等级**：`L2（2~4层工控/采集板）` *(或 L1 / L3)*
-- **数据源**：`circuit_context.json`（来源：`<文件名>`，器件数 `N`，网络数 `M`，跨页合并网络 `K`）
-- **审查结论**：`[放行 / 有条件放行 / 阻断投板]` — 🔴 P0: `X` 项 | 🟡 P1: `Y` 项 | ⚪ P2: `Z` 项（已折叠）
-
-## 1. 定量验算汇总表（`calc_hw.py` 实测输出）
-| 验算项 | 关联网络 / 器件 | 输入条件 | 计算结果 | 判定 |
-| :--- | :--- | :--- | :--- | :--- |
-| ... | ... | ... | ... | PASS / P1 / P0 |
-
-## 2. 🔴 P0 必死缺陷（阻断投板，必须修改）
-> 每条必须严格遵循：`[网络名]` | `[位号.引脚]` | `[计算值或 Datasheet 依据]`
-1. **[缺陷简述]**
-   - **定位**：`[NET_NAME]` / `[U1.12, R3.2]`
-   - **定量/规格依据**：`calc_hw.py` 输出结果或具体器件 Datasheet 参数
-   - **后果与整改**：一句话说明失效机理 + 给出具体修改参数（如阻值/型号/连线）。
-
-## 3. 🟡 P1 工程隐患（强烈建议整改）
-1. **[隐患简述]**
-   - **定位**：`[NET_NAME]` / `[位号.引脚]`
-   - **定量/规格依据**：...
-   - **后果与整改**：...
-
-## 4. ⚪ P2 教科书级优化建议（默认折叠）
-<details>
-<summary>点击展开 P2 建议（共 Z 项，不影响功能与工业量产）</summary>
-
-1. **[建议简述]** — `[网络名]` / `[位号.引脚]` / `[依据与建议]`
-
-</details>
-
-## 5. 整改核对清单（Action Checklist）
-- [ ] (P0) ...
-- [ ] (P1) ...
-```
+1. **自动生成正式图文版 A4 PDF**：
+   - 将完整审查与详细设计报告写入 `review_output/<项目名>_硬件审查与设计报告_V1.0.md`（正式黑白排版，**PDF 正文严禁出现彩色 Emoji 或原始 LaTeX `$...$` 源码**，状态一律用 `[PASS]`/`[WARN]`/`[FAIL]`/`[P0]`/`[P1]`/`[TBD]`，嵌入 `assets/sch_*.png`、`assets/pcb_*.png`、`assets/thermal_sim.png`、`assets/pdn_sim.png`、`assets/si_sim.png`）。
+   - 调用 `export_pdf.py` 一键导出带**第 1 页可点击纸质目录页 + PDF 侧边栏多级书签**的最终 PDF：
+     ```powershell
+     python .agents/skills/hw-design-report/scripts/export_pdf.py -i "review_output/<项目名>_硬件审查与设计报告_V1.0.md" -o "review_output/<项目名>_硬件审查与设计报告_V1.0.pdf"
+     ```
+2. **对话中直接给出精炼结论与 PDF 链接**：
+   - 审查结论（`放行 / 有条件放行 / 阻断投板`）与 P0/P1/P2 计数
+   - 定量验算汇总表（`calc_hw.py` 实测值）
+   - 🔴 P0（逐条含 `[网络名] + [位号.引脚] + [依据与整改]`）、🟡 P1、⚪ P2（`<details>` 折叠）
+   - 整改核对清单（Action Checklist）与生成的 PDF 可点击链接。
