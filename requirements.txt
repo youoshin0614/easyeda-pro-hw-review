@@ -1,0 +1,6 @@
+# Optional dependencies for simulation plotting, image extraction, and PDF bookmark/TOC export.
+# Note: parse_easyeda.py and calc_hw.py use Python standard library only (zero external dependencies).
+numpy>=1.24.0
+matplotlib>=3.7.0
+Pillow>=10.0.0
+pymupdf>=1.24.0

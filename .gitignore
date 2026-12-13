@@ -1,0 +1,26 @@
+# Hardware project archives & private design exports (never commit private boards)
+*.epro2
+*.epro
+*.epru
+*.esch
+*.epcb
+*.enet
+*.csv
+*circuit_context*.json
+sim_results.json
+
+# Generated reports & assets
+report_assets/
+report_assets_*/
+*.pdf
+*.html
+
+# Python & OS artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.DS_Store
+Thumbs.db
+*.zip
