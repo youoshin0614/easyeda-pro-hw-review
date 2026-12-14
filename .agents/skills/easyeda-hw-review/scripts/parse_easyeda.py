@@ -880,6 +880,24 @@ def _parse_epcb_summary(text: str) -> Dict[str, Any]:
     }
 
 
+def _resolve_schematic_value(sch_val: str, dev: Dict[str, Any], fallback: str = "") -> str:
+    """
+    Schematic value is authoritative over bound LCSC/DEVICE metadata.
+    Only fall back to bound DEVICE attributes when schematic value is empty or an
+    unresolved EasyEDA Pro template placeholder like '={Value}' / '={Manufacturer Part}'.
+    """
+    sv = (sch_val or "").strip()
+    if sv and not sv.startswith("={"):
+        return sv
+    if sv.startswith("={") and sv.endswith("}"):
+        key = sv[2:-1].strip().lower()
+        if "manufacturer part" in key or key == "mpn":
+            return str(dev.get("mpn") or dev.get("value") or fallback or sv)
+        if "value" in key or "name" in key:
+            return str(dev.get("value") or dev.get("mpn") or fallback or sv)
+    return str(dev.get("value") or fallback or sv)
+
+
 def _extract_epru_v3_page_connectivity(
     page: Dict[str, Any],
     symbol_pin_geom: Dict[str, List[Dict[str, Any]]],
@@ -1372,7 +1390,7 @@ def _parse_epru_v3_stream(
             sheet_str = ",".join(sorted(sch_meta.get("sheets", set()))) if sch_meta else ""
             components[des] = {
                 "designator": des,
-                "value": str(sch_meta.get("value") or dev.get("value") or attrs.get("Name") or ""),
+                "value": _resolve_schematic_value(str(sch_meta.get("value") or ""), dev, str(attrs.get("Name") or "")),
                 "footprint": str(dev.get("footprint") or ""),
                 "mpn": str(dev.get("mpn") or ""),
                 "manufacturer": str(dev.get("manufacturer") or ""),
@@ -1388,7 +1406,7 @@ def _parse_epru_v3_stream(
             dev = devices.get(sch_meta.get("device_uuid", ""), {})
             components[des] = {
                 "designator": des,
-                "value": str(sch_meta.get("value") or dev.get("value") or ""),
+                "value": _resolve_schematic_value(str(sch_meta.get("value") or ""), dev),
                 "footprint": str(dev.get("footprint") or ""),
                 "mpn": str(dev.get("mpn") or ""),
                 "manufacturer": str(dev.get("manufacturer") or ""),
@@ -1745,7 +1763,11 @@ def build_circuit_context(
                 components[ref] = dict(bdata)
                 components[ref]["sheet"] = ""
             else:
-                for k in ("value", "footprint", "mpn", "manufacturer", "lcsc_part", "description"):
+                # Preserve non-empty schematic value as authoritative over BOM/LCSC value
+                cur_val = str(components[ref].get("value") or "").strip()
+                if (not cur_val or cur_val.startswith("={")) and bdata.get("value"):
+                    components[ref]["value"] = bdata["value"]
+                for k in ("footprint", "mpn", "manufacturer", "lcsc_part", "description"):
                     if bdata.get(k):
                         components[ref][k] = bdata[k]
 

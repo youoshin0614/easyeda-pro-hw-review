@@ -33,10 +33,13 @@ GPIO_NET_RE = re.compile(r"^P[A-K]\d{1,2}(_C)?$", re.IGNORECASE)
 
 
 def _detect_value_bom_mismatches(ctx: Dict[str, Any]) -> List[Dict[str, str]]:
-    """Flag passive components whose schematic value conflicts with bound LCSC/MPN description."""
+    """
+    Flag components whose schematic value conflicts with bound LCSC/MPN description.
+    Policy: emit [WARN] and always use schematic_value as authoritative for all calculations.
+    """
     mismatches: List[Dict[str, str]] = []
     for ref, c in sorted(ctx.get("components", {}).items()):
-        if c.get("category") not in ("Resistor", "Capacitor"):
+        if c.get("category") not in ("Resistor", "Capacitor", "Inductor/Ferrite"):
             continue
         val = (c.get("value") or "").strip()
         desc = (c.get("description") or "").strip()
@@ -44,37 +47,46 @@ def _detect_value_bom_mismatches(ctx: Dict[str, Any]) -> List[Dict[str, str]]:
         lcsc = (c.get("lcsc_part") or "").strip()
         if not val or val.startswith("={"):
             continue
-        # Normalize value token (e.g. "22uF/16V" -> "22uf", "10kΩ" -> "10k")
+        # Normalize value token (e.g. "22uF/16V" -> "22uf", "10kΩ" -> "10k", "10uH" -> "10uh")
         primary_val = re.split(r"[/\s]+", val)[0].lower().replace("ω", "").replace("ohm", "").replace("μ", "u").replace("µ", "u")
         if primary_val in ("nc", "dnp", "dnf") and lcsc:
             mismatches.append({
+                "severity": "WARN",
                 "designator": ref,
                 "schematic_value": val,
+                "effective_value": val,
+                "calculation_basis": "schematic_value",
                 "mpn": mpn,
                 "lcsc_part": lcsc,
                 "lcsc_description": desc,
-                "reason": "Marked NC/DNP in schematic but bound to an LCSC part (must mark DNP in SMT BOM)",
+                "reason": "Marked NC/DNP in schematic but bound to an LCSC part (follow schematic NC/DNP; mark DNP in SMT BOM)",
             })
             continue
         if desc:
             dl = desc.lower().replace("ω", "").replace("ohm", "").replace("μ", "u").replace("µ", "u")
             if primary_val and primary_val not in dl:
                 mismatches.append({
+                    "severity": "WARN",
                     "designator": ref,
                     "schematic_value": val,
+                    "effective_value": val,
+                    "calculation_basis": "schematic_value",
                     "mpn": mpn,
                     "lcsc_part": lcsc,
                     "lcsc_description": desc,
-                    "reason": "Schematic value does not match bound LCSC component description",
+                    "reason": "Schematic value differs from bound LCSC description (WARN only; calculations use schematic_value)",
                 })
-        elif mpn and re.fullmatch(r"\d+(\.\d+)?[kKmMrRΩ]?", mpn) and primary_val and primary_val != mpn.lower():
+        elif mpn and re.fullmatch(r"\d+(\.\d+)?[kKmMrRuUnNpPΩ]+[fFhH]?", mpn) and primary_val and primary_val != mpn.lower():
             mismatches.append({
+                "severity": "WARN",
                 "designator": ref,
                 "schematic_value": val,
+                "effective_value": val,
+                "calculation_basis": "schematic_value",
                 "mpn": mpn,
                 "lcsc_part": lcsc,
                 "lcsc_description": desc,
-                "reason": "Schematic value conflicts with MPN and LCSC part number is missing",
+                "reason": "Schematic value differs from MPN (WARN only; calculations use schematic_value)",
             })
     return mismatches
 
@@ -268,6 +280,13 @@ def main() -> int:
         f"SuspiciousFloating={len(audit['suspicious_floating_pins'])} | "
         f"SpecialDomains={audit['detected_special_domains']}"
     )
+    if audit["value_vs_bom_mismatches"]:
+        refs = ", ".join(m["designator"] for m in audit["value_vs_bom_mismatches"][:10])
+        more = f" (+{len(audit['value_vs_bom_mismatches']) - 10} more)" if len(audit["value_vs_bom_mismatches"]) > 10 else ""
+        print(
+            f"[WARN] {len(audit['value_vs_bom_mismatches'])} component(s) have schematic vs LCSC value mismatch "
+            f"({refs}{more}) -> calculations use schematic_value; verify BOM before SMT."
+        )
     if extracted_views:
         print(
             f"[OK] Extracted HD views: {len(extracted_views.get('schematics', []))} schematics, "

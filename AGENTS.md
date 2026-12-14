@@ -6,7 +6,7 @@ This repository provides Agent Skills compliant with the open Agent Skills speci
 
 1. **No GUI Automation**: Never invoke desktop/GUI/mouse/keyboard automation tools to operate EasyEDA Pro. If input files are missing, ask the user in text to export `.epro2` or `.enet` + `bom.csv`.
 2. **Zero-Hallucination Parsing**: Never guess schematic connections from PDFs or images. Always parse `.epro2` or `.enet` + `bom.csv` into `circuit_context.json` first using `.agents/skills/easyeda-hw-review/scripts/parse_easyeda.py`.
-3. **Zero Mental Math**: Never compute electrical, thermal, or high-speed parameters mentally. Always execute `.agents/skills/easyeda-hw-review/scripts/calc_hw.py` (12 subcommands: `divider`, `ldo`, `mosfet`, `buck`, `rc`, `trace`, `pdn`, `i2c`, `opto`, `rs485`, `xtal`, `ddr`).
+3. **Zero Mental Math & Schematic Value Precedence**: Never compute electrical, thermal, or high-speed parameters mentally. Always execute `.agents/skills/easyeda-hw-review/scripts/calc_hw.py` (12 subcommands: `divider`, `ldo`, `mosfet`, `buck`, `rc`, `trace`, `pdn`, `i2c`, `opto`, `rs485`, `xtal`, `ddr`). If a component's schematic value conflicts with its bound LCSC/BOM part description, emit `[WARN]` for BOM/SMT verification and always use the **schematic value** as authoritative for all calculations.
 4. **Evidence-Anchored & Graded Output**: Every finding must include `[Net Name] + [Designator.Pin] + [Script Calculation or Datasheet Basis]`, graded by board tier (`L1` / `L2` default / `L3`) and severity (`P0` blocker / `P1` engineering risk / `P2` folded).
 
 ## Available Skills

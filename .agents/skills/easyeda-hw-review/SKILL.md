@@ -24,9 +24,10 @@ description: >-
    - 严禁通过查看 PDF 或原理图截图去猜测引脚连接、网络归属或跨页走线。
    - **必须**先运行解析脚本 [parse_easyeda.py](./scripts/parse_easyeda.py) 将 `.epro2` 或 `.enet` + `bom.csv` 转化为结构化 `circuit_context.json`（自动按 `Net Name` 合并跨页网络），所有审查结论必须基于该 JSON 中的实际连通关系。
    - 若用户仅提供 PDF 原理图，直接告知无法保证零幻觉审查，要求提供 `.epro2` 或 `.enet + bom.csv`。
-3. **确定性验算（Zero Mental Math）**
+3. **确定性验算与原理图参数优先（Zero Mental Math & Schematic Value Precedence）**
    - 严禁大模型口算任何电路参数。
    - 凡涉及 **分压比/DCDC 反馈、LDO 功耗与温升、MOSFET 损耗与温升、RC 截止频率与建立时间、IPC-2152 走线载流/压降、PDN 目标阻抗与电容 SRF、I2C 上拉阻值窗口、Buck 电感纹波与饱和裕量、光耦 CTR 饱和裕量、RS485 失效保护偏置、晶振负载电容匹配、DDR 时序 Skew/VTT 功耗**，**必须**调用 [calc_hw.py](./scripts/calc_hw.py) 执行计算，并将脚本输出的关键数值写入审查结论。
+   - **原理图参数与立创商城物料不一致时的处理原则**：若某器件在原理图上标注的参数（`schematic_value`）与绑定的立创商城物料（`LCSC` / `description` / `MPN`）不一致（见 `audit_summary.json` 中的 `value_vs_bom_mismatches`），**一律仅报 `[WARN]`（归入 P1/生产核对提醒，不得升级为 P0 阻断项），且所有电路分析与 `calc_hw.py` / `sim_hw.py` 定量计算必须严格以原理图标称参数（`schematic_value`）为准**。
 4. **治好过度保守（证据锚定 + 分级裁剪）**
    - **三要素强制锚定**：每一条审查问题都必须具备 `[网络名] + [位号.引脚] + [计算值或 Datasheet 依据]`，缺少任一要素禁止输出。
    - **禁止跨级说教**：不得用 L3 车规/高速板的严苛标准去敲打 L1/L2 板卡；教科书级优化建议统一降级为 `⚪ P2` 并默认折叠。
