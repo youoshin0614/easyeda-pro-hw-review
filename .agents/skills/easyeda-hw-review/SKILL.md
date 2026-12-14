@@ -73,7 +73,7 @@ python .agents/skills/easyeda-hw-review/scripts/run_pipeline.py --enet "<board.e
 ```
 
 该命令 5 秒内自动产出：
-1. `review_output/audit_summary.json`（**直接读取此精炼文件即可**）：已自动汇总关键 IC 引脚连通表、**全板原理图标称值 vs 立创物料（LCSC）错配清单**、过滤掉通用未用 GPIO 后的**真悬空引脚**、各电源轨去耦电容与 PCB 最小线宽、以及自动识别出的专项电路域（`ethernet_phy` / `rs485_can` / `isolation_opto` / `ddr`）。
+1. `review_output/audit_summary.json`（**直接读取此精炼文件即可**）：已自动汇总关键 IC 引脚连通表、**嘉立创短接标识（Short-Symbol / Net Tie）桥接清单（`net_ties`）与合并后的等效网络别名（`shorted_aliases`）**、**全板原理图标称值 vs 立创物料（LCSC）错配清单**、过滤掉通用未用 GPIO 后的**真悬空引脚**、各电源轨去耦电容与 PCB 最小线宽、以及自动识别出的专项电路域（`ethernet_phy` / `rs485_can` / `isolation_opto` / `ddr`）。
 2. `review_output/assets/sch_*.png` & `pcb_*.png`：嘉立创原生高清彩色原理图与 PCB 图（零 GUI 截屏）。
 3. `review_output/assets/thermal_sim.png`、`pdn_sim.png`、`si_sim.png` 与 `sim_results.json`：2D 板级热扩散热力图、PDN 合规区/反谐振峰图、SI 规范模板图。
 

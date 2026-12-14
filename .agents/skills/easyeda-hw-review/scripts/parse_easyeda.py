@@ -47,6 +47,16 @@ VOLTAGE_PATTERNS = [
 ]
 
 
+SHORT_SYMBOL_PATTERNS = re.compile(
+    r"short[-_\s]?symbol|net[-_\s]?tie|短接",
+    re.IGNORECASE,
+)
+
+
+def is_short_symbol_name(text: str) -> bool:
+    return bool(text and SHORT_SYMBOL_PATTERNS.search(text))
+
+
 def is_ground_net(net_name: str) -> bool:
     return bool(GND_PATTERNS.match(net_name.strip()))
 
@@ -521,14 +531,16 @@ def _parse_epro2_sheet_jsonl(
     sheet_name: str,
     text: str,
     device_catalog: Dict[str, Dict[str, Any]],
-) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, List[Dict[str, str]]], List[str]]:
+) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, List[Dict[str, str]]], List[Dict[str, Any]], List[str]]:
     """
     Parse one EasyEDA Pro JSONL schematic sheet (.esch / .epru).
     Reconstructs local connectivity via Union-Find on wire segments, pins,
     junctions, and net flags/ports, then resolves local clusters to Net Names.
+    Also detects EasyEDA Pro Short-Symbols (短接符号 / Net Tie).
     """
     records = _parse_jsonl_records(text)
     warnings: List[str] = []
+    net_ties_raw: List[Dict[str, Any]] = []
 
     # Map entity id -> attributes
     attrs_by_parent: Dict[str, Dict[str, str]] = defaultdict(dict)
@@ -543,6 +555,7 @@ def _parse_epro2_sheet_jsonl(
     comp_by_id: Dict[str, Dict[str, Any]] = {}
     components: Dict[str, Dict[str, Any]] = {}
     net_flag_ids: Set[str] = set()
+    short_sym_pins: Dict[str, List[Tuple[str, float, float]]] = defaultdict(list)
 
     for rec in records:
         rtype = rec[0]
@@ -554,9 +567,24 @@ def _parse_epro2_sheet_jsonl(
             attrs = attrs_by_parent.get(cid, {})
             dev_info = device_catalog.get(attrs.get("Device", ""), {}) or device_catalog.get(symbol_ref, {})
 
-            # Detect power/netport/netflag pseudo-components
+            # Detect EasyEDA Pro Short-Symbol (短接符号 / Net Tie)
             sym_upper = symbol_ref.upper()
             des = attrs.get("Designator", "").strip()
+            sym_type_upper = attrs.get("SymbolType", "").upper()
+            if (
+                is_short_symbol_name(symbol_ref)
+                or is_short_symbol_name(attrs.get("Name", ""))
+                or is_short_symbol_name(attrs.get("Value", ""))
+                or sym_type_upper in {"SHORT", "SHORT_SYMBOL", "NETTIE", "NET_TIE"}
+            ):
+                comp_by_id[cid] = {
+                    "is_short_symbol": True,
+                    "x": cx,
+                    "y": cy,
+                }
+                continue
+
+            # Detect power/netport/netflag pseudo-components
             if (
                 not des
                 or des.startswith("GND")
@@ -564,7 +592,7 @@ def _parse_epro2_sheet_jsonl(
                 or "NETPORT" in sym_upper
                 or "NETFLAG" in sym_upper
                 or "POWER" in sym_upper
-                or attrs.get("SymbolType", "").upper() in {"NETFLAG", "NETPORT", "POWER"}
+                or sym_type_upper in {"NETFLAG", "NETPORT", "POWER"}
             ):
                 net_label = (
                     attrs.get("Net")
@@ -636,7 +664,9 @@ def _parse_epro2_sheet_jsonl(
             if px is None or py is None:
                 px, py = parent_meta.get("x", 0.0), parent_meta.get("y", 0.0)
             pt_id = quantize_pt(px, py)
-            if parent_meta.get("is_netflag"):
+            if parent_meta.get("is_short_symbol"):
+                short_sym_pins[parent_id].append((pt_id, px, py))
+            elif parent_meta.get("is_netflag"):
                 label_nodes.append((pt_id, px, py, parent_meta["net_label"]))
             else:
                 des = parent_meta["designator"]
@@ -668,7 +698,7 @@ def _parse_epro2_sheet_jsonl(
                     if point_on_segment(jx, jy, x1, y1, x2, y2):
                         uf.union(j_id, seg_node)
 
-    # Also snap pins and labels lying directly on wire segments
+    # Also snap pins, labels, and short-symbol pins lying directly on wire segments
     for pt_id, px, py, *_ in pin_nodes:
         for x1, y1, x2, y2, seg_node in segments:
             if point_on_segment(px, py, x1, y1, x2, y2):
@@ -677,6 +707,11 @@ def _parse_epro2_sheet_jsonl(
         for x1, y1, x2, y2, seg_node in segments:
             if point_on_segment(lx, ly, x1, y1, x2, y2):
                 uf.union(pt_id, seg_node)
+    for s_pts in short_sym_pins.values():
+        for pt_id, sx, sy in s_pts:
+            for x1, y1, x2, y2, seg_node in segments:
+                if point_on_segment(sx, sy, x1, y1, x2, y2):
+                    uf.union(pt_id, seg_node)
 
     # Group clusters by Union-Find root
     root_labels: Dict[str, Set[str]] = defaultdict(set)
@@ -696,6 +731,7 @@ def _parse_epro2_sheet_jsonl(
     for net_name, pins in explicit_net_bindings.items():
         nets_raw[net_name].extend(pins)
 
+    root_net_name: Dict[str, str] = {}
     auto_idx = 1
     for root, pins in root_pins.items():
         labels = sorted(root_labels.get(root, set()))
@@ -711,9 +747,37 @@ def _parse_epro2_sheet_jsonl(
             first = pins[0]
             net_name = f"AUTO_{sheet_name}_{first['designator']}_{first['pin']}_{auto_idx}"
             auto_idx += 1
+        root_net_name[root] = net_name
         nets_raw[net_name].extend(pins)
 
-    return components, nets_raw, warnings
+    # Resolve Short-Symbol bridges (including label-only clusters)
+    for cid, s_pts in short_sym_pins.items():
+        bridged: Set[str] = set()
+        for pt_id, _, _ in s_pts:
+            r = uf.find(pt_id)
+            if r in root_net_name:
+                bridged.add(root_net_name[r])
+            elif r in root_labels and root_labels[r]:
+                lbls = sorted(root_labels[r])
+                pwr_lbls = [l for l in lbls if is_ground_net(l) or is_power_net(l)]
+                nname = pwr_lbls[0] if pwr_lbls else lbls[0]
+                root_net_name[r] = nname
+                bridged.add(nname)
+            else:
+                nname = f"AUTO_{sheet_name}_SHORT_{auto_idx}"
+                auto_idx += 1
+                root_net_name[r] = nname
+                bridged.add(nname)
+        if len(bridged) >= 2:
+            cmeta = comp_by_id.get(cid, {})
+            net_ties_raw.append({
+                "type": "short_symbol",
+                "sheet": sheet_name,
+                "nets": sorted(bridged),
+                "coord": [round(float(cmeta.get("x", 0.0)), 2), round(float(cmeta.get("y", 0.0)), 2)],
+            })
+
+    return components, nets_raw, net_ties_raw, warnings
 
 
 def _parse_epro2_structured_json(
@@ -816,9 +880,181 @@ def _parse_epcb_summary(text: str) -> Dict[str, Any]:
     }
 
 
+def _extract_epru_v3_page_connectivity(
+    page: Dict[str, Any],
+    symbol_pin_geom: Dict[str, List[Dict[str, Any]]],
+    short_symbol_uuids: Set[str],
+    short_device_uuids: Set[str],
+    anon_counter: int,
+) -> Tuple[Dict[str, List[Dict[str, str]]], List[Dict[str, Any]], int]:
+    """
+    Reconstruct local wire connectivity and Short-Symbol (短接符号 / Net Tie) bridges
+    for a single EasyEDA Pro 3.x SCH_PAGE.
+    """
+    sname = page["title"]
+    p_comps = page["comps"]
+    p_wires = page["wires"]
+    p_lines = page["lines"]
+    p_attrs = page["attrs"]
+
+    uf = UnionFind()
+    node_labels: Dict[str, Set[str]] = defaultdict(set)
+    segments: List[Tuple[float, float, float, float, str]] = []
+    all_points: List[Tuple[float, float, str]] = []
+
+    for _lid, lbody in p_lines.items():
+        sx, sy = lbody.get("startX"), lbody.get("startY")
+        ex, ey = lbody.get("endX"), lbody.get("endY")
+        if not all(isinstance(v, (int, float)) for v in (sx, sy, ex, ey)):
+            continue
+        sx, sy, ex, ey = float(sx), float(sy), float(ex), float(ey)
+        k1 = quantize_pt(sx, sy, 1)
+        k2 = quantize_pt(ex, ey, 1)
+        uf.union(k1, k2)
+        segments.append((sx, sy, ex, ey, k1))
+        all_points.append((sx, sy, k1))
+        all_points.append((ex, ey, k2))
+        wgrp = str(lbody.get("lineGroup") or "")
+        if wgrp and wgrp in p_wires:
+            wkey = f"WIRE:{wgrp}"
+            uf.union(k1, wkey)
+            wnet = str(p_attrs.get(wgrp, {}).get("NET") or "").strip()
+            if wnet:
+                node_labels[wkey].add(wnet)
+
+    page_pins: List[Tuple[str, float, float, str, str, str]] = []
+    short_symbols: List[Tuple[float, float, List[str]]] = []
+
+    for cid, cbody in p_comps.items():
+        cx, cy = cbody.get("x"), cbody.get("y")
+        if not isinstance(cx, (int, float)) or not isinstance(cy, (int, float)):
+            continue
+        cx, cy = float(cx), float(cy)
+        rot = float(cbody.get("rotation") or 0.0)
+        mir = bool(cbody.get("isMirror") or False)
+        c_part = str(cbody.get("partId") or "")
+        cattrs = p_attrs.get(cid, {})
+        sym_uuid = str(cattrs.get("Symbol") or "")
+        dev_uuid = str(cattrs.get("Device") or "")
+        des = str(cattrs.get("Designator") or "").strip()
+        global_net = str(cattrs.get("Global Net Name") or "").strip()
+        raw_pins = symbol_pin_geom.get(sym_uuid, [])
+        matched_pins = [p for p in raw_pins if c_part and p.get("partId") == c_part] if raw_pins else []
+        use_pins = matched_pins if matched_pins else raw_pins
+
+        def _xf(px: float, py: float) -> Tuple[float, float]:
+            x0 = -px if mir else px
+            rad = math.radians(-rot)
+            wx = cx + x0 * math.cos(rad) - py * math.sin(rad)
+            wy = cy + x0 * math.sin(rad) + py * math.cos(rad)
+            return wx, wy
+
+        # EasyEDA Pro Short-Symbol (短接标识 / docType=22 / Net Tie)
+        is_short = (
+            sym_uuid in short_symbol_uuids
+            or dev_uuid in short_device_uuids
+            or is_short_symbol_name(str(cattrs.get("Name") or ""))
+            or str(cattrs.get("SymbolType") or "").upper() in {"SHORT", "SHORT_SYMBOL", "NETTIE", "NET_TIE"}
+        )
+        if is_short and len(use_pins) >= 2:
+            pin_pks: List[str] = []
+            for p in use_pins:
+                wx, wy = _xf(p["x"], p["y"])
+                pk = quantize_pt(wx, wy, 1)
+                pin_pks.append(pk)
+                all_points.append((wx, wy, pk))
+            short_symbols.append((cx, cy, pin_pks))
+            continue
+
+        if global_net and (not des or des.startswith("@")):
+            pts_to_label = [_xf(p["x"], p["y"]) for p in use_pins] if use_pins else [(cx, cy)]
+            for wx, wy in pts_to_label:
+                pk = quantize_pt(wx, wy, 1)
+                node_labels[pk].add(global_net)
+                all_points.append((wx, wy, pk))
+            continue
+
+        if not des or des.startswith("@"):
+            continue
+
+        for p in use_pins:
+            wx, wy = _xf(p["x"], p["y"])
+            pk = quantize_pt(wx, wy, 1)
+            page_pins.append((pk, wx, wy, des, str(p["pin"]), str(p["pin_name"])))
+            all_points.append((wx, wy, pk))
+
+    # Union T-junctions: points lying on interior of wire segments
+    seen_pts: Dict[str, Tuple[float, float]] = {}
+    for px, py, pk in all_points:
+        seen_pts[pk] = (px, py)
+    for pk, (px, py) in seen_pts.items():
+        for sx, sy, ex, ey, sk in segments:
+            if point_on_segment(px, py, sx, sy, ex, ey, tol=0.25):
+                uf.union(pk, sk)
+
+    # Collect labels per root
+    root_labels: Dict[str, Set[str]] = defaultdict(set)
+    for node_key, lbls in node_labels.items():
+        root_labels[uf.find(node_key)].update(lbls)
+
+    # Group pins by root
+    root_pins: Dict[str, List[Tuple[str, str, str]]] = defaultdict(list)
+    for pk, _wx, _wy, des, pnum, pname in page_pins:
+        root_pins[uf.find(pk)].append((des, pnum, pname))
+
+    # Resolve net name for each cluster
+    page_nets: Dict[str, List[Dict[str, str]]] = defaultdict(list)
+    root_net_name: Dict[str, str] = {}
+    for root, plist in root_pins.items():
+        lbls = sorted(root_labels.get(root, set()))
+        if lbls:
+            pwr_lbls = [l for l in lbls if is_ground_net(l) or is_power_net(l)]
+            net_name = pwr_lbls[0] if pwr_lbls else lbls[0]
+        else:
+            anon_counter += 1
+            net_name = f"N${sname}${anon_counter}"
+        root_net_name[root] = net_name
+        for des, pnum, pname in plist:
+            page_nets[net_name].append({
+                "designator": des,
+                "pin": pnum,
+                "pin_name": pname,
+                "sheet": sname,
+            })
+
+    # Resolve Short-Symbol bridges (including label-only or intermediate unlabeled clusters)
+    page_net_ties: List[Dict[str, Any]] = []
+    for cx, cy, pin_pks in short_symbols:
+        bridged: Set[str] = set()
+        for pk in pin_pks:
+            r = uf.find(pk)
+            if r in root_net_name:
+                bridged.add(root_net_name[r])
+            elif r in root_labels and root_labels[r]:
+                lbls = sorted(root_labels[r])
+                pwr_lbls = [l for l in lbls if is_ground_net(l) or is_power_net(l)]
+                nname = pwr_lbls[0] if pwr_lbls else lbls[0]
+                root_net_name[r] = nname
+                bridged.add(nname)
+            else:
+                anon_counter += 1
+                nname = f"N${sname}${anon_counter}"
+                root_net_name[r] = nname
+                bridged.add(nname)
+        if len(bridged) >= 2:
+            page_net_ties.append({
+                "type": "short_symbol",
+                "sheet": sname,
+                "nets": sorted(bridged),
+                "coord": [round(cx, 2), round(cy, 2)],
+            })
+
+    return page_nets, page_net_ties, anon_counter
+
+
 def _parse_epru_v3_stream(
     text: str,
-) -> Tuple[List[str], Dict[str, Dict[str, Any]], Dict[str, List[Dict[str, str]]], Optional[Dict[str, Any]], List[str]]:
+) -> Tuple[List[str], Dict[str, Dict[str, Any]], Dict[str, List[Dict[str, str]]], Optional[Dict[str, Any]], List[Dict[str, Any]], List[str]]:
     """
     Parse EasyEDA Pro 3.x unified .epru stream where each line has the form:
       <header_json>||<body_json>|
@@ -828,9 +1064,13 @@ def _parse_epru_v3_stream(
     sheets: List[str] = []
     devices: Dict[str, Dict[str, Any]] = {}
     symbol_pins: Dict[str, Dict[str, str]] = {}  # symbol_uuid -> {pin_number: pin_name}
+    symbol_pin_geom: Dict[str, List[Dict[str, Any]]] = {}  # symbol_uuid -> [{pin, pin_name, x, y, partId}]
+    short_symbol_uuids: Set[str] = set()
+    short_device_uuids: Set[str] = set()
 
     # SCH_PAGE component metadata: designator -> {sheets, symbol_uuid, device_uuid, value}
     sch_comp_info: Dict[str, Dict[str, Any]] = {}
+    sch_pages_raw: List[Dict[str, Any]] = []
 
     # PCB state
     pcb_comp_attrs: Dict[str, Dict[str, str]] = defaultdict(dict)
@@ -849,26 +1089,52 @@ def _parse_epru_v3_stream(
 
     # Per-doc temporary buffers flushed on doc transition
     cur_sym_pin_attrs: Dict[str, Dict[str, str]] = defaultdict(dict)
+    cur_sym_pin_objs: Dict[str, Dict[str, Any]] = {}
     cur_sch_title: str = ""
-    cur_sch_comp_ids: Set[str] = set()
+    cur_sch_deleted: bool = False
+    cur_sch_comps: Dict[str, Dict[str, Any]] = {}
+    cur_sch_wires: Dict[str, Dict[str, Any]] = {}
+    cur_sch_lines: Dict[str, Dict[str, Any]] = {}
     cur_sch_attrs: Dict[str, Dict[str, str]] = defaultdict(dict)
 
     def _flush_doc() -> None:
-        nonlocal cur_sym_pin_attrs, cur_sch_title, cur_sch_comp_ids, cur_sch_attrs
+        nonlocal cur_sym_pin_attrs, cur_sym_pin_objs, cur_sch_title, cur_sch_deleted
+        nonlocal cur_sch_comps, cur_sch_wires, cur_sch_lines, cur_sch_attrs
         if cur_doc == "SYMBOL" and cur_uuid:
             pmap: Dict[str, str] = {}
-            for _pid, pattrs in cur_sym_pin_attrs.items():
+            pgeom: List[Dict[str, Any]] = []
+            for pid, pattrs in cur_sym_pin_attrs.items():
                 pnum = str(pattrs.get("Pin Number") or "").strip()
                 pname = str(pattrs.get("Pin Name") or "").strip()
                 if pnum:
                     pmap[pnum] = pname
+                pobj = cur_sym_pin_objs.get(pid)
+                if pobj is not None and isinstance(pobj.get("x"), (int, float)) and isinstance(pobj.get("y"), (int, float)):
+                    pgeom.append({
+                        "pin": pnum or pid,
+                        "pin_name": pname,
+                        "x": float(pobj["x"]),
+                        "y": float(pobj["y"]),
+                        "partId": str(pobj.get("partId") or ""),
+                    })
+            for pid, pobj in cur_sym_pin_objs.items():
+                if pid not in cur_sym_pin_attrs and isinstance(pobj.get("x"), (int, float)) and isinstance(pobj.get("y"), (int, float)):
+                    pgeom.append({
+                        "pin": pid,
+                        "pin_name": "",
+                        "x": float(pobj["x"]),
+                        "y": float(pobj["y"]),
+                        "partId": str(pobj.get("partId") or ""),
+                    })
             if pmap:
                 symbol_pins[cur_uuid] = pmap
-        elif cur_doc == "SCH_PAGE":
+            if pgeom:
+                symbol_pin_geom[cur_uuid] = pgeom
+        elif cur_doc == "SCH_PAGE" and not cur_sch_deleted:
             sname = cur_sch_title or (cur_uuid or "Sheet")
             if sname not in sheets:
                 sheets.append(sname)
-            for cid in cur_sch_comp_ids:
+            for cid, cbody in cur_sch_comps.items():
                 attrs = cur_sch_attrs.get(cid, {})
                 des = str(attrs.get("Designator") or "").strip()
                 if not des or des.startswith("@"):
@@ -885,9 +1151,20 @@ def _parse_epru_v3_stream(
                 val = attrs.get("Value") or attrs.get("Name") or ""
                 if val and not entry["value"]:
                     entry["value"] = str(val)
+            sch_pages_raw.append({
+                "title": sname,
+                "comps": dict(cur_sch_comps),
+                "wires": dict(cur_sch_wires),
+                "lines": dict(cur_sch_lines),
+                "attrs": {k: dict(v) for k, v in cur_sch_attrs.items()},
+            })
         cur_sym_pin_attrs = defaultdict(dict)
+        cur_sym_pin_objs = {}
         cur_sch_title = ""
-        cur_sch_comp_ids = set()
+        cur_sch_deleted = False
+        cur_sch_comps = {}
+        cur_sch_wires = {}
+        cur_sch_lines = {}
         cur_sch_attrs = defaultdict(dict)
 
     for raw_line in text.splitlines():
@@ -914,8 +1191,14 @@ def _parse_epru_v3_stream(
             attrs = b.get("attributes") or {}
             if not isinstance(attrs, dict):
                 attrs = {}
+            dev_title = str(b.get("title") or "")
+            dev_tags = b.get("tags") or []
+            if is_short_symbol_name(dev_title) or any(is_short_symbol_name(str(t)) for t in dev_tags):
+                short_device_uuids.add(cur_uuid)
+                if attrs.get("Symbol"):
+                    short_symbol_uuids.add(str(attrs["Symbol"]))
             devices[cur_uuid] = {
-                "title": str(b.get("title") or ""),
+                "title": dev_title,
                 "value": str(
                     attrs.get("Value")
                     or attrs.get("LCSC Part Name")
@@ -937,7 +1220,23 @@ def _parse_epru_v3_stream(
             }
 
         elif cur_doc == "SYMBOL":
-            if rtype == "ATTR":
+            if rtype == "META" and cur_uuid:
+                sym_title = str(b.get("title") or "")
+                sym_tags = b.get("tags") or []
+                if (
+                    b.get("docType") == 22
+                    or is_short_symbol_name(sym_title)
+                    or any(is_short_symbol_name(str(t)) for t in sym_tags)
+                ):
+                    short_symbol_uuids.add(cur_uuid)
+            elif rtype == "PIN":
+                pid = str(h.get("id") or "")
+                if pid:
+                    if b:
+                        cur_sym_pin_objs[pid] = b
+                    else:
+                        cur_sym_pin_objs.pop(pid, None)
+            elif rtype == "ATTR":
                 pid = str(b.get("parentId") or "")
                 k = str(b.get("key") or "")
                 v = b.get("value")
@@ -947,10 +1246,30 @@ def _parse_epru_v3_stream(
         elif cur_doc == "SCH_PAGE":
             if rtype == "META":
                 cur_sch_title = str(b.get("title") or "")
+            elif rtype == "DELETE_DOC":
+                if b.get("isDelete"):
+                    cur_sch_deleted = True
             elif rtype == "COMPONENT":
                 cid = str(h.get("id") or "")
                 if cid:
-                    cur_sch_comp_ids.add(cid)
+                    if b:
+                        cur_sch_comps[cid] = b
+                    else:
+                        cur_sch_comps.pop(cid, None)
+            elif rtype == "WIRE":
+                wid = str(h.get("id") or "")
+                if wid:
+                    if b:
+                        cur_sch_wires[wid] = b
+                    else:
+                        cur_sch_wires.pop(wid, None)
+            elif rtype == "LINE":
+                lid = str(h.get("id") or "")
+                if lid:
+                    if b:
+                        cur_sch_lines[lid] = b
+                    else:
+                        cur_sch_lines.pop(lid, None)
             elif rtype == "ATTR":
                 pid = str(b.get("parentId") or "")
                 k = str(b.get("key") or "")
@@ -1036,30 +1355,34 @@ def _parse_epru_v3_stream(
     components: Dict[str, Dict[str, Any]] = {}
     nets_raw: Dict[str, List[Dict[str, str]]] = defaultdict(list)
 
-    comp_id_to_des: Dict[str, str] = {}
-    for cid in pcb_comp_ids:
-        attrs = pcb_comp_attrs.get(cid, {})
-        des = str(attrs.get("Designator") or "").strip()
-        if not des:
-            continue
-        comp_id_to_des[cid] = des
-        sch_meta = sch_comp_info.get(des, {})
-        dev_uuid = str(attrs.get("Device") or sch_meta.get("device_uuid") or "")
-        dev = devices.get(dev_uuid, {})
-        sheet_str = ",".join(sorted(sch_meta.get("sheets", set()))) if sch_meta else ""
-        components[des] = {
-            "designator": des,
-            "value": str(sch_meta.get("value") or dev.get("value") or attrs.get("Name") or ""),
-            "footprint": str(dev.get("footprint") or ""),
-            "mpn": str(dev.get("mpn") or ""),
-            "manufacturer": str(dev.get("manufacturer") or ""),
-            "lcsc_part": str(dev.get("lcsc_part") or ""),
-            "description": str(dev.get("description") or ""),
-            "datasheet": str(dev.get("datasheet") or ""),
-            "sheet": sheet_str,
-        }
+    # Decide whether PCB netlist is complete or if we must reconstruct from SCH_PAGE geometry
+    use_pcb_netlist = bool(pcb_pad_nets) and len(pcb_comp_ids) >= max(3, int(0.5 * len(sch_comp_info)))
 
-    # Include any schematic-only components not placed on PCB
+    comp_id_to_des: Dict[str, str] = {}
+    if use_pcb_netlist:
+        for cid in pcb_comp_ids:
+            attrs = pcb_comp_attrs.get(cid, {})
+            des = str(attrs.get("Designator") or "").strip()
+            if not des:
+                continue
+            comp_id_to_des[cid] = des
+            sch_meta = sch_comp_info.get(des, {})
+            dev_uuid = str(attrs.get("Device") or sch_meta.get("device_uuid") or "")
+            dev = devices.get(dev_uuid, {})
+            sheet_str = ",".join(sorted(sch_meta.get("sheets", set()))) if sch_meta else ""
+            components[des] = {
+                "designator": des,
+                "value": str(sch_meta.get("value") or dev.get("value") or attrs.get("Name") or ""),
+                "footprint": str(dev.get("footprint") or ""),
+                "mpn": str(dev.get("mpn") or ""),
+                "manufacturer": str(dev.get("manufacturer") or ""),
+                "lcsc_part": str(dev.get("lcsc_part") or ""),
+                "description": str(dev.get("description") or ""),
+                "datasheet": str(dev.get("datasheet") or ""),
+                "sheet": sheet_str,
+            }
+
+    # Include all schematic components (authoritative when PCB is incomplete)
     for des, sch_meta in sch_comp_info.items():
         if des not in components:
             dev = devices.get(sch_meta.get("device_uuid", ""), {})
@@ -1075,24 +1398,60 @@ def _parse_epru_v3_stream(
                 "sheet": ",".join(sorted(sch_meta.get("sheets", set()))),
             }
 
-    for cid, pad_num, net_name in pcb_pad_nets:
-        des = comp_id_to_des.get(cid)
-        if not des:
-            continue
-        sch_meta = sch_comp_info.get(des, {})
-        sym_uuid = sch_meta.get("symbol_uuid", "")
-        pin_name = symbol_pins.get(sym_uuid, {}).get(pad_num, "")
-        sheet_list = sorted(sch_meta.get("sheets", set())) if sch_meta else []
-        sheet_val = sheet_list[0] if sheet_list else ""
-        nets_raw[net_name].append({
-            "designator": des,
-            "pin": pad_num,
-            "pin_name": pin_name,
-            "sheet": sheet_val,
-        })
-
-    if not pcb_pad_nets:
-        warnings.append("No PCB PAD_NET records found in .epru (schematic-only project); export .enet netlist for complete connectivity.")
+    net_ties_raw: List[Dict[str, Any]] = []
+    if use_pcb_netlist:
+        for cid, pad_num, net_name in pcb_pad_nets:
+            des = comp_id_to_des.get(cid)
+            if not des:
+                continue
+            sch_meta = sch_comp_info.get(des, {})
+            sym_uuid = sch_meta.get("symbol_uuid", "")
+            pin_name = symbol_pins.get(sym_uuid, {}).get(pad_num, "")
+            sheet_list = sorted(sch_meta.get("sheets", set())) if sch_meta else []
+            sheet_val = sheet_list[0] if sheet_list else ""
+            nets_raw[net_name].append({
+                "designator": des,
+                "pin": pad_num,
+                "pin_name": pin_name,
+                "sheet": sheet_val,
+            })
+        # Also extract schematic Short-Symbol bridges so PCB-synced projects retain full net-tie visibility
+        if short_symbol_uuids or short_device_uuids:
+            anon_counter = 0
+            for page in sch_pages_raw:
+                has_short = any(
+                    (
+                        str(page["attrs"].get(cid, {}).get("Symbol") or "") in short_symbol_uuids
+                        or str(page["attrs"].get(cid, {}).get("Device") or "") in short_device_uuids
+                    )
+                    for cid in page["comps"]
+                )
+                if not has_short:
+                    continue
+                _p_nets, p_ties, anon_counter = _extract_epru_v3_page_connectivity(
+                    page, symbol_pin_geom, short_symbol_uuids, short_device_uuids, anon_counter
+                )
+                for tie in p_ties:
+                    named = [n for n in tie["nets"] if not (n.startswith("N$") or n.startswith("AUTO_"))]
+                    if len(named) >= 2:
+                        net_ties_raw.append({**tie, "nets": named})
+    else:
+        if not pcb_pad_nets:
+            warnings.append("No PCB PAD_NET records found in .epru; reconstructed netlist deterministically from SCH_PAGE schematic geometry.")
+        else:
+            warnings.append(
+                f"PCB only has {len(pcb_comp_ids)}/{len(sch_comp_info)} components synced; "
+                "reconstructed authoritative netlist deterministically from SCH_PAGE schematic geometry."
+            )
+        # Reconstruct schematic connectivity & Short-Symbol bridges per page using UnionFind
+        anon_counter = 0
+        for page in sch_pages_raw:
+            p_nets, p_ties, anon_counter = _extract_epru_v3_page_connectivity(
+                page, symbol_pin_geom, short_symbol_uuids, short_device_uuids, anon_counter
+            )
+            for net_name, plist in p_nets.items():
+                nets_raw[net_name].extend(plist)
+            net_ties_raw.extend(p_ties)
 
     trace_stats: Dict[str, Dict[str, Any]] = {}
     for net_name, widths in pcb_net_widths_mil.items():
@@ -1134,19 +1493,20 @@ def _parse_epru_v3_stream(
             "net_trace_stats": trace_stats,
         }
 
-    return sheets, components, nets_raw, pcb_summary, warnings
+    return sheets, components, nets_raw, pcb_summary, net_ties_raw, warnings
 
 
-def parse_epro2(path: Path) -> Tuple[Dict[str, Any], Dict[str, Dict[str, Any]], Dict[str, List[Dict[str, str]]], Optional[Dict[str, Any]], List[str]]:
+def parse_epro2(path: Path) -> Tuple[Dict[str, Any], Dict[str, Dict[str, Any]], Dict[str, List[Dict[str, str]]], Optional[Dict[str, Any]], List[Dict[str, Any]], List[str]]:
     warnings: List[str] = []
     project_meta: Dict[str, Any] = {"project_name": path.stem, "sheets": []}
     components: Dict[str, Dict[str, Any]] = {}
     nets_raw: Dict[str, List[Dict[str, str]]] = defaultdict(list)
     pcb_summary: Optional[Dict[str, Any]] = None
+    net_ties_raw: List[Dict[str, Any]] = []
     device_catalog: Dict[str, Dict[str, Any]] = {}
 
     if not zipfile.is_zipfile(path):
-        return project_meta, components, nets_raw, pcb_summary, [f"File is not a valid ZIP/.epro2 archive: {path}"]
+        return project_meta, components, nets_raw, pcb_summary, net_ties_raw, [f"File is not a valid ZIP/.epro2 archive: {path}"]
 
     with zipfile.ZipFile(path, "r") as zf:
         names = zf.namelist()
@@ -1191,8 +1551,9 @@ def parse_epro2(path: Path) -> Tuple[Dict[str, Any], Dict[str, Dict[str, Any]], 
 
             # EasyEDA Pro 3.x unified .epru stream ("header_json||body_json|")
             first_line = raw_text.splitlines()[0] if raw_text else ""
+            s_ties: List[Dict[str, Any]] = []
             if "||" in first_line and '"DOCHEAD"' in first_line:
-                v3_sheets, s_comps, s_nets, v3_pcb, s_warns = _parse_epru_v3_stream(raw_text)
+                v3_sheets, s_comps, s_nets, v3_pcb, s_ties, s_warns = _parse_epru_v3_stream(raw_text)
                 for sn in v3_sheets:
                     if sn not in project_meta["sheets"]:
                         project_meta["sheets"].append(sn)
@@ -1207,9 +1568,10 @@ def parse_epro2(path: Path) -> Tuple[Dict[str, Any], Dict[str, Dict[str, Any]], 
                     s_comps, s_nets, s_warns = {}, {}, [f"JSON parse error in {sf}: {exc}"]
             else:
                 project_meta["sheets"].append(sheet_name)
-                s_comps, s_nets, s_warns = _parse_epro2_sheet_jsonl(sheet_name, raw_text, device_catalog)
+                s_comps, s_nets, s_ties, s_warns = _parse_epro2_sheet_jsonl(sheet_name, raw_text, device_catalog)
 
             warnings.extend(s_warns)
+            net_ties_raw.extend(s_ties)
             for ref, cdata in s_comps.items():
                 if ref not in components:
                     components[ref] = cdata
@@ -1235,12 +1597,102 @@ def parse_epro2(path: Path) -> Tuple[Dict[str, Any], Dict[str, Dict[str, Any]], 
             except Exception as exc:
                 warnings.append(f"Failed to parse PCB file {pcb_files[0]}: {exc}")
 
-    return project_meta, components, nets_raw, pcb_summary, warnings
+    return project_meta, components, nets_raw, pcb_summary, net_ties_raw, warnings
 
 
 # ---------------------------------------------------------------------------
 # Context Assembly & Deterministic Pre-Checks
 # ---------------------------------------------------------------------------
+
+def _is_anon_net(net_name: str) -> bool:
+    return net_name.startswith("N$") or net_name.startswith("AUTO_")
+
+
+def _apply_net_ties(
+    nets_raw: Dict[str, List[Dict[str, str]]],
+    net_ties_raw: List[Dict[str, Any]],
+    pcb_summary: Optional[Dict[str, Any]] = None,
+) -> Tuple[Dict[str, List[Dict[str, str]]], Dict[str, List[str]], List[Dict[str, Any]]]:
+    """
+    Merge nets bridged by EasyEDA Pro Short-Symbols (短接符号 / Net Tie) globally
+    across all schematic sheets, while preserving alias metadata and explicit net_ties records.
+    """
+    if not net_ties_raw:
+        return nets_raw, {}, []
+
+    net_uf = UnionFind()
+    for tie in net_ties_raw:
+        t_nets = [n for n in tie.get("nets", []) if n]
+        if len(t_nets) >= 2:
+            for other in t_nets[1:]:
+                net_uf.union(t_nets[0], other)
+
+    groups: Dict[str, Set[str]] = defaultdict(set)
+    for n in list(net_uf.parent.keys()):
+        groups[net_uf.find(n)].add(n)
+
+    def _canonical_sort_key(n: str) -> Tuple[int, int, int, int, str]:
+        is_anon = 1 if _is_anon_net(n) else 0
+        domain_rank = 0 if is_ground_net(n) else (1 if is_power_net(n) else 2)
+        pin_cnt = len(nets_raw.get(n, []))
+        return (is_anon, domain_rank, -pin_cnt, len(n), n)
+
+    alias_to_canonical: Dict[str, str] = {}
+    canonical_aliases: Dict[str, List[str]] = {}
+    for _root, members in groups.items():
+        if len(members) < 2:
+            continue
+        ordered = sorted(members, key=_canonical_sort_key)
+        canon = ordered[0]
+        named_aliases = sorted(m for m in ordered[1:] if not _is_anon_net(m))
+        if named_aliases:
+            canonical_aliases[canon] = named_aliases
+        for m in members:
+            alias_to_canonical[m] = canon
+
+    merged_nets_raw: Dict[str, List[Dict[str, str]]] = defaultdict(list)
+    for net_name, pins in nets_raw.items():
+        canon = alias_to_canonical.get(net_name, net_name)
+        merged_nets_raw[canon].extend(pins)
+
+    # Merge PCB trace stats for aliased nets into canonical net (non-destructive)
+    if pcb_summary and isinstance(pcb_summary.get("net_trace_stats"), dict):
+        tstats = pcb_summary["net_trace_stats"]
+        for alias, canon in alias_to_canonical.items():
+            if alias == canon or alias not in tstats:
+                continue
+            a_st = tstats[alias]
+            if canon not in tstats:
+                tstats[canon] = dict(a_st)
+            else:
+                c_st = tstats[canon]
+                for k_min in ("min_width_mil", "min_width_mm", "min_width_raw"):
+                    if k_min in a_st and k_min in c_st:
+                        c_st[k_min] = min(c_st[k_min], a_st[k_min])
+                for k_max in ("max_width_mil", "max_width_mm", "max_width_raw"):
+                    if k_max in a_st and k_max in c_st:
+                        c_st[k_max] = max(c_st[k_max], a_st[k_max])
+                if "segment_count" in a_st and "segment_count" in c_st:
+                    c_st["segment_count"] += a_st["segment_count"]
+
+    net_ties_out: List[Dict[str, Any]] = []
+    for tie in net_ties_raw:
+        t_nets = [n for n in tie.get("nets", []) if n]
+        if len(t_nets) < 2:
+            continue
+        canon = alias_to_canonical.get(t_nets[0], t_nets[0])
+        named_nets = sorted(n for n in set(t_nets) if not _is_anon_net(n))
+        display_nets = named_nets if len(named_nets) >= 2 else sorted(set(t_nets))
+        net_ties_out.append({
+            "type": tie.get("type", "short_symbol"),
+            "sheet": tie.get("sheet", ""),
+            "nets": display_nets,
+            "merged_into": canon,
+            "coord": tie.get("coord"),
+        })
+
+    return merged_nets_raw, canonical_aliases, net_ties_out
+
 
 def build_circuit_context(
     source_files: List[str],
@@ -1249,10 +1701,16 @@ def build_circuit_context(
     nets_raw: Dict[str, List[Dict[str, str]]],
     bom_by_ref: Optional[Dict[str, Dict[str, Any]]] = None,
     pcb_summary: Optional[Dict[str, Any]] = None,
+    net_ties_raw: Optional[List[Dict[str, Any]]] = None,
     warnings: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     warnings = list(warnings or [])
     bom_by_ref = bom_by_ref or {}
+
+    # Apply global Short-Symbol / Net-Tie merging before assembling netlist & anomalies
+    nets_raw, canonical_aliases, net_ties_out = _apply_net_ties(
+        nets_raw, list(net_ties_raw or []), pcb_summary
+    )
 
     # Ensure every component referenced in nets exists in components dict
     for net_name, pins in nets_raw.items():
@@ -1329,7 +1787,7 @@ def build_circuit_context(
         if len(sorted_sheets) > 1:
             cross_sheet_nets.append(net_name)
 
-        nets_out[net_name] = {
+        net_entry: Dict[str, Any] = {
             "net_name": net_name,
             "is_ground": is_gnd,
             "is_power": is_pwr,
@@ -1338,18 +1796,24 @@ def build_circuit_context(
             "pin_count": len(conns),
             "connections": conns,
         }
+        if net_name in canonical_aliases:
+            net_entry["shorted_aliases"] = canonical_aliases[net_name]
+        nets_out[net_name] = net_entry
 
         if is_pwr or is_gnd:
             cap_count = sum(1 for c in conns if c["component_category"] == "Capacitor")
             ic_count = sum(1 for c in conns if c["component_category"] == "IC")
-            power_rails.append({
+            pr_entry: Dict[str, Any] = {
                 "net_name": net_name,
                 "type": "GND" if is_gnd else "POWER",
                 "inferred_voltage_v": inferred_v,
                 "pin_count": len(conns),
                 "ic_pin_count": ic_count,
                 "cap_pin_count": cap_count,
-            })
+            }
+            if net_name in canonical_aliases:
+                pr_entry["shorted_aliases"] = canonical_aliases[net_name]
+            power_rails.append(pr_entry)
 
         if len(conns) == 1:
             only = conns[0]
@@ -1389,10 +1853,12 @@ def build_circuit_context(
             "total_components": len(components_out),
             "total_nets": len(nets_out),
             "cross_sheet_merged_nets": len(cross_sheet_nets),
+            "net_tie_count": len(net_ties_out),
             "power_and_ground_nets": len(power_rails),
             "single_pin_net_count": len(single_pin_nets),
             "component_categories": dict(sorted(category_counts.items())),
         },
+        "net_ties": net_ties_out,
         "anomalies": {
             "single_pin_nets": single_pin_nets,
             "bom_vs_netlist": {
@@ -1435,6 +1901,7 @@ def main() -> int:
     components: Dict[str, Dict[str, Any]] = {}
     nets_raw: Dict[str, List[Dict[str, str]]] = defaultdict(list)
     pcb_summary: Optional[Dict[str, Any]] = None
+    net_ties_raw: List[Dict[str, Any]] = []
     warnings: List[str] = []
 
     if args.epro2:
@@ -1442,7 +1909,8 @@ def main() -> int:
             print(f"ERROR: .epro2 file not found: {args.epro2}", file=sys.stderr)
             return 2
         source_files.append(str(args.epro2))
-        project_meta, components, nets_raw, pcb_summary, w = parse_epro2(args.epro2)
+        project_meta, components, nets_raw, pcb_summary, nt, w = parse_epro2(args.epro2)
+        net_ties_raw.extend(nt)
         warnings.extend(w)
 
     if args.enet:
@@ -1475,6 +1943,7 @@ def main() -> int:
         nets_raw=nets_raw,
         bom_by_ref=bom_by_ref,
         pcb_summary=pcb_summary,
+        net_ties_raw=net_ties_raw,
         warnings=warnings,
     )
 
@@ -1484,9 +1953,10 @@ def main() -> int:
     if args.summary or (not args.query_net and not args.query_comp):
         s = context["summary"]
         print(f"[OK] Wrote {args.output}")
+        tie_str = f" | Net-Ties={s['net_tie_count']}" if s.get("net_tie_count") else ""
         print(
             f"     Project={project_meta['project_name']} | Components={s['total_components']} | "
-            f"Nets={s['total_nets']} (Cross-sheet={s['cross_sheet_merged_nets']}) | "
+            f"Nets={s['total_nets']} (Cross-sheet={s['cross_sheet_merged_nets']}{tie_str}) | "
             f"Power/GND={s['power_and_ground_nets']} | Single-Pin Nets={s['single_pin_net_count']}"
         )
         if warnings:
@@ -1494,6 +1964,12 @@ def main() -> int:
 
     if args.query_net:
         net = context["nets"].get(args.query_net)
+        if not net:
+            for cname, nobj in context["nets"].items():
+                if args.query_net in nobj.get("shorted_aliases", []):
+                    print(f"[INFO] Net '{args.query_net}' is shorted via Short-Symbol into '{cname}'.")
+                    net = nobj
+                    break
         if not net:
             print(f"Net '{args.query_net}' not found.", file=sys.stderr)
             return 1

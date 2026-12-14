@@ -178,6 +178,7 @@ def _build_audit_summary(ctx: Dict[str, Any]) -> Dict[str, Any]:
             "differential_pairs": pcb.get("differential_pairs"),
         },
         "detected_special_domains": detected_domains,
+        "net_ties": ctx.get("net_ties", []),
         "value_vs_bom_mismatches": _detect_value_bom_mismatches(ctx),
         "suspicious_floating_pins": suspicious_floating,
         "power_rails_audit": power_rails_audit,
