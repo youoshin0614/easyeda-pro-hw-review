@@ -3,10 +3,10 @@ name: easyeda-hw-review
 description: >-
   Deterministic hardware schematic and PCB review SOP for EasyEDA Pro (嘉立创 EDA 专业版).
   Use when the user asks to review, audit, or check an EasyEDA Pro hardware design
-  (.epro2 archive, or .enet netlist + bom.csv), especially for 2-4 layer industrial
-  control/acquisition boards (L2) and 6-layer high-speed boards (L3). Enforces zero
-  GUI automation, zero PDF-guessing, Python-verified calculations, and L1/L2/L3 +
-  P0/P1/P2 severity grading.
+  (.epro2 archive, .enet netlist + bom.csv, or live EasyEDA Pro MCP bridge), especially
+  for 2-4 layer industrial control/acquisition boards (L2) and 6-layer high-speed boards (L3).
+  Enforces zero GUI automation, zero PDF-guessing, Python-verified calculations, and
+  L1/L2/L3 + P0/P1/P2 severity grading.
 ---
 
 # 嘉立创 EDA 专业版硬件自动化审查 SOP (`easyeda-hw-review`)
@@ -19,7 +19,8 @@ description: >-
 
 1. **严禁接管电脑（No GUI Control）**
    - 绝对禁止调用任何键鼠控制、屏幕点击或桌面自动化工具去操作嘉立创 EDA 界面。
-   - 若缺少输入文件，仅以文字指引用户导出：`文件 -> 另存为工程文件 (.epro2)`，或 `导出 -> 网表 (.enet)` + `导出 -> BOM (.csv)`。
+   - 若已启用 `easyeda-pro` MCP 服务（官方扩展本地 WebSocket Bridge），允许通过 MCP 只读/导出/视角定位接口与当前打开的工程联动；**审查流程默认只读**，未经用户明确要求与二次确认，严禁通过 MCP 修改图纸、器件或 DRC 规则。
+   - 若 MCP 未连接且缺少输入文件，仅以文字指引用户导出：`文件 -> 另存为工程文件 (.epro2)`，或 `导出 -> 网表 (.enet)` + `导出 -> BOM (.csv)`。
 2. **零幻觉读图（No PDF/Image Guessing）**
    - 严禁通过查看 PDF 或原理图截图去猜测引脚连接、网络归属或跨页走线。
    - **必须**先运行解析脚本 [parse_easyeda.py](./scripts/parse_easyeda.py) 将 `.epro2` 或 `.enet` + `bom.csv` 转化为结构化 `circuit_context.json`（自动按 `Net Name` 合并跨页网络），所有审查结论必须基于该 JSON 中的实际连通关系。
@@ -62,6 +63,16 @@ description: >-
 
 > **Windows Python 避坑提示**：若 `python` 命中 WindowsApps 假壳报错，优先依次尝试：
 > `"$env:LOCALAPPDATA\Python\bin\python.exe"` → `py` → `python3` → `python`（不要在多个命令里反复摸索）。
+
+### Step 0：MCP 实时联动前置（可选，优先检测）
+
+若当前环境已挂载 `easyeda-pro` MCP 工具且用户未直接提供离线工程文件：
+1. 先调用 `easyeda_live_status` 检查扩展桥接状态（`connected: true` 且存在活动文档）。
+2. **自动拉取工程数据**（免手动导出）：
+   - 优先调用 `easyeda_export_netlist` 与 `easyeda_export_bom` 导出到 `review_output/source/`，直接接入 Step 1 的 `run_pipeline.py --enet ... --bom ...`；若需完整工程归档，也可调用 `easyeda_export_project_archive`（注意检查导出格式是否兼容 `parse_easyeda.py`）。
+3. **并入嘉立创原生规则检查**：
+   - 按当前文档类型按需调用 `easyeda_run_schematic_erc`、`easyeda_find_unconnected_pins`、`easyeda_verify_connections`、`easyeda_compare_schematic_pcb`、`easyeda_run_drc`、`easyeda_get_pcb_airwires`，将原生报错与未连接/飞线结果合并到后续 `P0/P1` 清单中。
+4. 若 `easyeda_live_status` 返回未连接或环境无 MCP，直接回退至 Step 1 使用离线 `.epro2` / `.enet + bom.csv`。
 
 ### Step 1：一条命令完成解析 + 预审 + 高清原图 + 2D 热力图/PDN/SI 仿真
 
@@ -146,3 +157,5 @@ python .agents/skills/easyeda-hw-review/scripts/run_pipeline.py --enet "<board.e
    - 定量验算汇总表（`calc_hw.py` 实测值）
    - 🔴 P0（逐条含 `[网络名] + [位号.引脚] + [依据与整改]`）、🟡 P1、⚪ P2（`<details>` 折叠）
    - 整改核对清单（Action Checklist）与生成的 PDF 可点击链接。
+3. **MCP 画布定位与高亮联动（仅 MCP 已连接时按需执行）**：
+   - 报告交付后，若 `easyeda-pro` MCP 处于连接状态，可根据用户需要调用只读定位工具（`easyeda_navigate_component`、`easyeda_navigate_region`、`easyeda_highlight_net`）在嘉立创 EDA 界面中直接聚焦 `P0`/`P1` 问题器件或高亮问题网络，辅助快速修改。

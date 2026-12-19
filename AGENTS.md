@@ -11,7 +11,8 @@ This repository provides Agent Skills compliant with the open Agent Skills speci
 
 ## Available Skills
 
-- **`$easyeda-hw-review`** (`.agents/skills/easyeda-hw-review/SKILL.md`): Deterministic EasyEDA Pro schematic & PCB review SOP (includes specialized checklists in `references/special_circuits.md` for isolated power/optocouplers, RS485/CAN, Ethernet PHY, and DDR3/DDR4).
+- **`$easyeda-hw-review`** (`.agents/skills/easyeda-hw-review/SKILL.md`): Deterministic EasyEDA Pro schematic & PCB review SOP (includes live EasyEDA Pro MCP bridge support and specialized checklists in `references/special_circuits.md` for isolated power/optocouplers, RS485/CAN, Ethernet PHY, and DDR3/DDR4).
+- **`$easyeda-modular-design`** (`.agents/skills/easyeda-modular-design/SKILL.md`): High-speed modular collaborative schematic design SOP for EasyEDA Pro V4.1+ via official built-in CLI (`lceda-pro`) & Source APIs (`lceda_cli.mjs`), enforcing physical-first intra-module wiring, bus-merged parallel pins, directional dynamic-stub non-overlapping net labels, and title-block/detail-table keepout avoidance.
 - **`$hw-design-report`** (`.agents/skills/hw-design-report/SKILL.md`): Formal monochrome enterprise hardware detailed design report generator with native `.epro2` HD schematic/PCB extraction (`render_epro2_views.py`), analytical PDN/SI/thermal simulation plots (`sim_hw.py`), and A4 PDF export with clickable Page-1 TOC & sidebar bookmarks (`export_pdf.py`).
 
 ## Quick Commands (Out-of-the-Box 1-Command Flow)

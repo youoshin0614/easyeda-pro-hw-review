@@ -1,6 +1,6 @@
 # EasyEDA Pro Hardware Reviewer (`easyeda-pro-hw-review`)
 
-一套面向 **嘉立创 EDA 专业版（EasyEDA Pro）** 的确定性硬件自动化审查与企业级硬件详细设计报告生成 Skill 套件（兼容 **OpenAI Codex** 与 **Antigravity**），主力适配 **2~4 层工控/采集板（L2）**，同时支持 **原型验证板（L1）** 与 **6 层高速数字/混合信号板（L3）**。
+一套面向 **嘉立创 EDA 专业版（EasyEDA Pro）** 的确定性硬件自动化审查、模块化原理图 CLI 协同画图与企业级硬件详细设计报告生成 Skill 套件（兼容 **OpenAI Codex** 与 **Antigravity**），主力适配 **2~4 层工控/采集板（L2）**，同时支持 **原型验证板（L1）** 与 **6 层高速数字/混合信号板（L3）**。
 
 ## 核心设计红线
 
@@ -26,6 +26,15 @@
 │   │       ├── run_pipeline.py           # 【开箱即用一键流水线】解析 + 自动预审 + 高清原图 + 2D热力图/PDN/SI仿真
 │   │       ├── parse_easyeda.py          # 嘉立创 .epro2 / .enet / bom.csv 解析器（零第三方依赖）
 │   │       └── calc_hw.py                # 12 合 1 硬件定量验算脚本（零第三方依赖）
+│   ├── easyeda-modular-design/
+│   │   ├── SKILL.md                      # 嘉立创 EDA 专业版 V4.1+ 官方 CLI 模块化协同画图总控 SOP
+│   │   ├── scripts/
+│   │   │   └── lceda_cli.mjs             # Windows PowerShell 零丢输出官方 CLI 封装脚本
+│   │   └── references/
+│   │       ├── basic_parts_cache.md      # JLCPCB 高频基础库 C 编号速查表
+│   │       ├── schematic_layout_rules.md # 原理图分区、避让明细表、物理直连与防遮挡标签硬规则
+│   │       ├── subagent_prompts.md       # 子代理任务书、Source API 批处理脚本骨架与精炼回执
+│   │       └── offline_batch_mode.md     # 离线批量源码生成与官方 format validate 双重校验
 │   └── hw-design-report/
 │       ├── SKILL.md                      # 企业级正式黑白排版硬件详细设计报告规范
 │       ├── agents/openai.yaml            # Codex UI 技能元数据
@@ -111,14 +120,14 @@ python .agents/skills/hw-design-report/scripts/export_pdf.py \
 ### 安装到当前工作区（推荐）
 ```text
 请帮我安装来自 GitHub 仓库 https://github.com/youoshin0614/easyeda-pro-hw-review 的 EasyEDA Pro 硬件审查与详细设计报告 Skill 套件到当前工作区：
-1. 克隆或下载该仓库，将 `AGENTS.md` 与 `.agents/skills/`（包含 `easyeda-hw-review` 和 `hw-design-report` 两个技能）复制到当前工作区根目录；
+1. 克隆或下载该仓库，将 `AGENTS.md` 与 `.agents/skills/`（包含 `easyeda-hw-review`、`easyeda-modular-design` 和 `hw-design-report` 三个技能）复制到当前工作区根目录；
 2. 如需生成 PDN/SI/热仿真图与 PDF 报告，请使用当前环境的 Python 安装 `requirements.txt` 中的可选依赖（numpy、matplotlib、Pillow、pymupdf）；
 3. 运行 `python .agents/skills/easyeda-hw-review/scripts/calc_hw.py --help` 验证安装成功，并告诉我可以直接开始审查 `.epro2` 工程。
 ```
 
 ### 安装为全局 Skill（Codex / Antigravity 跨项目通用）
 ```text
-请从 https://github.com/youoshin0614/easyeda-pro-hw-review 下载最新代码，将 `.agents/skills/easyeda-hw-review` 与 `.agents/skills/hw-design-report` 安装到本机全局技能目录 `~/.agents/skills/`（若使用 Codex 且配置了 `$CODEX_HOME`，可同步放到 `$CODEX_HOME/skills/`），安装完成后运行 `calc_hw.py --help` 验证可用。
+请从 https://github.com/youoshin0614/easyeda-pro-hw-review 下载最新代码，将 `.agents/skills/easyeda-hw-review`、`.agents/skills/easyeda-modular-design` 与 `.agents/skills/hw-design-report` 安装到本机全局技能目录 `~/.agents/skills/`（若使用 Codex 且配置了 `$CODEX_HOME`，可同步放到 `$CODEX_HOME/skills/`），安装完成后运行 `calc_hw.py --help` 验证可用。
 ```
 
 ---
